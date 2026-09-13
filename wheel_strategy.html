@@ -1,0 +1,1110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Wheel Strategy Analyzer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    const EXPIRATION_PRESETS = {
+      monthly: {
+        label: 'Monthly 3rd Friday',
+        mode: 'third-friday-months',
+        months: 1
+      },
+      biweekly: {
+        label: 'Bi-weekly Friday',
+        mode: 'friday-weeks',
+        weeks: 2
+      },
+      sixWeek: {
+        label: '6-week Friday',
+        mode: 'friday-weeks',
+        weeks: 6
+      },
+      bimonthly: {
+        label: '2-month 3rd Friday',
+        mode: 'third-friday-months',
+        months: 2
+      }
+    };
+
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            ink: '#0f172a',
+            sand: '#f8f2e8',
+            lagoon: '#0f766e',
+            brass: '#b45309',
+            pine: '#166534',
+            berry: '#be123c'
+          },
+          fontFamily: {
+            display: ['Space Grotesk', 'sans-serif'],
+            body: ['Manrope', 'sans-serif'],
+            mono: ['IBM Plex Mono', 'monospace']
+          },
+          boxShadow: {
+            card: '0 28px 70px rgba(15, 23, 42, 0.1)'
+          }
+        }
+      }
+    };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: light;
+      --bg-1: #f8f2e8;
+      --panel: rgba(255, 255, 255, 0.82);
+      --text: #0f172a;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      min-height: 100vh;
+      margin: 0;
+      font-family: 'Manrope', sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at top left, rgba(251, 191, 36, 0.34), transparent 25%),
+        radial-gradient(circle at top right, rgba(20, 184, 166, 0.24), transparent 30%),
+        radial-gradient(circle at bottom left, rgba(14, 165, 233, 0.18), transparent 28%),
+        linear-gradient(180deg, var(--bg-1) 0%, #eefaf6 52%, #ecf7ff 100%);
+    }
+
+    .glass {
+      background: var(--panel);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.55);
+      box-shadow: 0 28px 60px rgba(15, 23, 42, 0.08);
+    }
+
+    .metric-card {
+      position: relative;
+      overflow: hidden;
+    }
+
+    .metric-card::before {
+      content: '';
+      position: absolute;
+      inset: 0 auto auto 0;
+      width: 100%;
+      height: 4px;
+      background: linear-gradient(90deg, rgba(15, 118, 110, 0.95), rgba(180, 83, 9, 0.95));
+    }
+
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      border-radius: 9999px;
+      padding: 0.35rem 0.75rem;
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+
+    .summary-strip {
+      background-image:
+        linear-gradient(120deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.14)),
+        linear-gradient(135deg, rgba(15, 118, 110, 0.1), rgba(180, 83, 9, 0.08));
+    }
+
+    .table-wrap {
+      overflow: auto;
+      scrollbar-width: thin;
+    }
+
+    .fade-in {
+      animation: fade-in 340ms ease;
+    }
+
+    @keyframes fade-in {
+      from {
+        opacity: 0;
+        transform: translateY(8px);
+      }
+
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 lg:py-10">
+    <nav class="mb-6 flex flex-wrap items-center gap-3 text-sm font-semibold text-slate-600">
+      <a href="./index.html" class="rounded-full bg-white/70 px-4 py-2 transition hover:bg-white">Home</a>
+      <a href="./covered_call.html" class="rounded-full bg-white/70 px-4 py-2 transition hover:bg-white">Covered Call</a>
+      <a href="./spread_call.html" class="rounded-full bg-white/70 px-4 py-2 transition hover:bg-white">Bull Call Spread</a>
+      <span class="rounded-full bg-slate-900 px-4 py-2 text-white">Wheel Strategy</span>
+    </nav>
+
+    <section class="glass overflow-hidden rounded-[2rem] border border-white/50">
+      <div class="grid gap-8 lg:grid-cols-[1.15fr_0.85fr]">
+        <div class="px-6 pb-8 pt-8 sm:px-8 lg:px-10 lg:pb-10 lg:pt-10">
+          <p class="font-mono text-xs uppercase tracking-[0.28em] text-slate-500">Wheel Strategy Backtest</p>
+          <div class="mt-4 max-w-3xl">
+            <h1 class="font-display text-4xl font-bold tracking-tight text-ink sm:text-5xl">Alternate between cash-secured puts and covered calls.</h1>
+            <p class="mt-4 max-w-2xl text-base leading-7 text-slate-600 sm:text-lg">
+              Enter a ticker, choose an expiration cadence, then model a wheel strategy that starts by selling a cash-secured put with your chosen ITM percentage. When shares are assigned, the model switches to covered calls using your chosen OTM percentage until the shares are called away, then returns to the put leg. Total wheel P/L is compared with simply holding 100 shares over the same dates.
+            </p>
+          </div>
+
+          <div class="summary-strip mt-8 grid gap-4 rounded-[1.5rem] border border-slate-200/80 p-5 sm:grid-cols-3">
+            <div>
+              <div class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Process</div>
+              <div class="mt-2 text-sm font-semibold text-slate-700">Put first, then covered call</div>
+              <div class="mt-1 text-sm text-slate-600">State flips only when assignment occurs.</div>
+            </div>
+            <div>
+              <div class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Assignment Rules</div>
+              <div class="mt-2 text-sm font-semibold text-slate-700">Put: close &lt; strike, Call: close &gt; strike</div>
+              <div class="mt-1 text-sm text-slate-600">Expiration at the target cadence only.</div>
+            </div>
+            <div>
+              <div class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Sizing</div>
+              <div class="mt-2 text-sm font-semibold text-slate-700">One contract / 100 shares</div>
+              <div class="mt-1 text-sm text-slate-600">Cash reserve starts at the first put strike.</div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="border-t border-slate-200/70 bg-white/40 px-6 py-8 sm:px-8 lg:border-l lg:border-t-0 lg:px-8">
+          <form id="wheelForm" class="space-y-5">
+            <div class="grid gap-5 sm:grid-cols-2">
+              <label class="block">
+                <span class="mb-2 block text-sm font-semibold text-slate-700">Ticker</span>
+                <input id="tickerInput" name="ticker" type="text" value="SPY" autocomplete="off" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-semibold uppercase tracking-[0.08em] shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
+              </label>
+              <label class="block">
+                <span class="mb-2 block text-sm font-semibold text-slate-700">Expiration Cadence</span>
+                <select id="expirationPresetInput" name="expirationPreset" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-semibold shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
+                  <option value="monthly">Monthly 3rd Friday</option>
+                  <option value="biweekly">Bi-weekly Friday</option>
+                  <option value="sixWeek">6-week Friday</option>
+                  <option value="bimonthly">2-month 3rd Friday</option>
+                </select>
+              </label>
+              <label class="block">
+                <span class="mb-2 block text-sm font-semibold text-slate-700">Start Date</span>
+                <input id="startDateInput" name="startDate" type="date" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-medium shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
+              </label>
+              <label class="block">
+                <span class="mb-2 block text-sm font-semibold text-slate-700">End Date</span>
+                <input id="endDateInput" name="endDate" type="date" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-medium shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
+              </label>
+              <label class="block">
+                <span class="mb-2 block text-sm font-semibold text-slate-700">Cash-Secured Put ITM Percentage</span>
+                <div class="relative">
+                  <input id="putItmInput" name="putItm" type="number" min="0" step="0.1" value="3" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 pr-10 text-base font-semibold shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
+                  <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">%</span>
+                </div>
+              </label>
+              <label class="block">
+                <span class="mb-2 block text-sm font-semibold text-slate-700">Stock Covered Call OTM Percentage</span>
+                <div class="relative">
+                  <input id="callOtmInput" name="callOtm" type="number" min="0" step="0.1" value="5" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 pr-10 text-base font-semibold shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
+                  <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">%</span>
+                </div>
+              </label>
+              <label class="block">
+                <span class="mb-2 block text-sm font-semibold text-slate-700">IV</span>
+                <div class="relative">
+                  <input id="ivInput" name="iv" type="text" inputmode="decimal" value="25" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 pr-10 text-base font-semibold shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
+                  <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">%</span>
+                </div>
+              </label>
+              <label class="block">
+                <span class="mb-2 block text-sm font-semibold text-slate-700">Risk-Free Rate</span>
+                <div class="relative">
+                  <input id="rateInput" name="rate" type="number" min="0" step="0.01" value="4.25" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 pr-10 text-base font-semibold shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
+                  <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">%</span>
+                </div>
+              </label>
+            </div>
+
+            <div class="flex flex-col gap-3 sm:flex-row">
+              <button type="submit" id="runButton" class="inline-flex items-center justify-center rounded-2xl bg-ink px-5 py-3 text-sm font-bold text-white transition hover:bg-slate-800 focus:outline-none focus:ring-4 focus:ring-slate-300">Run Wheel Analysis</button>
+              <button type="button" id="exportButton" class="inline-flex items-center justify-center rounded-2xl border border-slate-300 bg-white px-5 py-3 text-sm font-bold text-slate-700 transition hover:border-slate-400 hover:bg-slate-50 focus:outline-none focus:ring-4 focus:ring-slate-200" disabled>Export CSV</button>
+            </div>
+          </form>
+        </aside>
+      </div>
+    </section>
+
+    <section id="statusBanner" class="mt-6 hidden rounded-2xl border px-4 py-3 text-sm font-medium"></section>
+    <section id="errorBanner" class="mt-6 hidden rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"></section>
+
+    <section id="resultsSection" class="mt-8 hidden space-y-6 fade-in">
+      <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-5" id="summaryGrid"></div>
+
+      <div class="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
+        <article class="glass rounded-[1.75rem] p-6">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Wheel Notes</p>
+              <h2 class="mt-2 font-display text-2xl font-bold text-ink">Run context</h2>
+            </div>
+            <div id="resultMeta" class="text-right text-sm text-slate-600"></div>
+          </div>
+          <div class="mt-6 grid gap-4 md:grid-cols-2" id="detailCards"></div>
+        </article>
+
+        <article class="glass rounded-[1.75rem] p-6">
+          <p class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Outcome Mix</p>
+          <h2 class="mt-2 font-display text-2xl font-bold text-ink">State transitions</h2>
+          <div class="mt-6 space-y-4" id="statusBreakdown"></div>
+          <div class="mt-6 rounded-2xl border border-slate-200 bg-white/70 p-4 text-sm text-slate-600" id="tailNote"></div>
+        </article>
+      </div>
+
+      <article class="glass rounded-[1.75rem] p-6">
+        <div class="flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <p class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Wheel Ledger</p>
+            <h2 class="mt-2 font-display text-2xl font-bold text-ink">Historical wheel outcomes</h2>
+          </div>
+          <p class="max-w-2xl text-sm text-slate-600">Each row represents one full option cycle. The strategy starts with enough cash to secure the first modeled put strike, then records wheel P/L versus a benchmark that buys and holds 100 shares from the first available date.</p>
+        </div>
+
+        <div class="table-wrap mt-6 rounded-2xl border border-slate-200 bg-white/70">
+          <table class="min-w-full divide-y divide-slate-200 text-sm">
+            <thead class="bg-slate-50/85 text-left text-xs font-bold uppercase tracking-[0.18em] text-slate-500">
+              <tr>
+                <th class="px-4 py-3">Leg</th>
+                <th class="px-4 py-3">Entry</th>
+                <th class="px-4 py-3">Entry Px</th>
+                <th class="px-4 py-3">Expiry</th>
+                <th class="px-4 py-3">Expiry Px</th>
+                <th class="px-4 py-3">Strike</th>
+                <th class="px-4 py-3">Moneyness</th>
+                <th class="px-4 py-3">Premium</th>
+                <th class="px-4 py-3">Status</th>
+                <th class="px-4 py-3">Trade P/L</th>
+                <th class="px-4 py-3">Cum. Wheel</th>
+                <th class="px-4 py-3">Cum. Hold</th>
+              </tr>
+            </thead>
+            <tbody id="tradeTableBody" class="divide-y divide-slate-100 bg-white/80"></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <script>
+    const YAHOO_WORKER = 'https://divine-scene-fda6.niels-liu.workers.dev/';
+    const STORAGE_KEY = 'wheel-strategy-analyzer:v1';
+    const CONTRACT_SIZE = 100;
+
+    const state = {
+      result: null,
+      settings: null
+    };
+
+    const els = {
+      form: document.getElementById('wheelForm'),
+      ticker: document.getElementById('tickerInput'),
+      startDate: document.getElementById('startDateInput'),
+      endDate: document.getElementById('endDateInput'),
+      expirationPreset: document.getElementById('expirationPresetInput'),
+      putItm: document.getElementById('putItmInput'),
+      callOtm: document.getElementById('callOtmInput'),
+      iv: document.getElementById('ivInput'),
+      rate: document.getElementById('rateInput'),
+      runButton: document.getElementById('runButton'),
+      exportButton: document.getElementById('exportButton'),
+      statusBanner: document.getElementById('statusBanner'),
+      errorBanner: document.getElementById('errorBanner'),
+      resultsSection: document.getElementById('resultsSection'),
+      summaryGrid: document.getElementById('summaryGrid'),
+      detailCards: document.getElementById('detailCards'),
+      tradeTableBody: document.getElementById('tradeTableBody'),
+      resultMeta: document.getElementById('resultMeta'),
+      statusBreakdown: document.getElementById('statusBreakdown'),
+      tailNote: document.getElementById('tailNote')
+    };
+
+    function setDefaultDates() {
+      const end = new Date();
+      const start = new Date(end.getTime());
+      start.setFullYear(start.getFullYear() - 1);
+      els.endDate.value = toDateInputValue(end);
+      els.startDate.value = toDateInputValue(start);
+    }
+
+    function toDateInputValue(date) {
+      return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())).toISOString().slice(0, 10);
+    }
+
+    function parseDateInput(value) {
+      const [year, month, day] = value.split('-').map(Number);
+      return new Date(Date.UTC(year, month - 1, day));
+    }
+
+    function addDays(date, days) {
+      return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
+    }
+
+    function startOfUtcDay(date) {
+      return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+    }
+
+    function addUtcMonths(date, months) {
+      return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, date.getUTCDate()));
+    }
+
+    function getThirdFriday(year, monthIndex) {
+      const firstDay = new Date(Date.UTC(year, monthIndex, 1));
+      const firstWeekday = firstDay.getUTCDay();
+      const daysUntilFriday = (5 - firstWeekday + 7) % 7;
+      return new Date(Date.UTC(year, monthIndex, 1 + daysUntilFriday + 14));
+    }
+
+    function getPresetLabel(presetKey) {
+      return EXPIRATION_PRESETS[presetKey] ? EXPIRATION_PRESETS[presetKey].label : presetKey;
+    }
+
+    function getTargetExpirationDate(entryDate, presetKey) {
+      const preset = EXPIRATION_PRESETS[presetKey];
+      if (!preset) {
+        return null;
+      }
+
+      const normalizedEntry = startOfUtcDay(entryDate);
+
+      if (preset.mode === 'friday-weeks') {
+        const firstFriday = addDays(normalizedEntry, (5 - normalizedEntry.getUTCDay() + 7) % 7);
+        return addDays(firstFriday, (preset.weeks - 1) * 7);
+      }
+
+      const baseMonthDate = addUtcMonths(normalizedEntry, preset.months - 1);
+      let expiration = getThirdFriday(baseMonthDate.getUTCFullYear(), baseMonthDate.getUTCMonth());
+
+      if (expiration < normalizedEntry) {
+        const nextMonthDate = addUtcMonths(normalizedEntry, preset.months);
+        expiration = getThirdFriday(nextMonthDate.getUTCFullYear(), nextMonthDate.getUTCMonth());
+      }
+
+      return expiration;
+    }
+
+    function formatDate(dateLike) {
+      const date = dateLike instanceof Date ? dateLike : new Date(dateLike);
+      return date.toISOString().slice(0, 10);
+    }
+
+    function formatMoney(value) {
+      if (value === null || value === undefined || Number.isNaN(value)) {
+        return 'N/A';
+      }
+      return new Intl.NumberFormat('en-US', {
+        style: 'currency',
+        currency: 'USD',
+        maximumFractionDigits: 2
+      }).format(value);
+    }
+
+    function formatSignedMoney(value) {
+      if (value === null || value === undefined || Number.isNaN(value)) {
+        return 'N/A';
+      }
+      const prefix = value > 0 ? '+' : '';
+      return `${prefix}${formatMoney(value)}`;
+    }
+
+    function formatPercent(value) {
+      if (value === null || value === undefined || Number.isNaN(value)) {
+        return 'N/A';
+      }
+      return `${Number(value).toFixed(2)}%`;
+    }
+
+    function formatVolPercent(value, emptyLabel = 'N/A') {
+      if (value === null || value === undefined || Number.isNaN(value)) {
+        return emptyLabel;
+      }
+      return `${(value * 100).toFixed(1)}%`;
+    }
+
+    function setStatus(message, tone) {
+      const tones = {
+        info: 'border-teal-200 bg-teal-50 text-teal-700',
+        success: 'border-emerald-200 bg-emerald-50 text-emerald-700'
+      };
+      els.statusBanner.className = `mt-6 rounded-2xl border px-4 py-3 text-sm font-medium ${tones[tone] || tones.info}`;
+      els.statusBanner.textContent = message;
+      els.statusBanner.classList.remove('hidden');
+    }
+
+    function clearStatus() {
+      els.statusBanner.classList.add('hidden');
+      els.statusBanner.textContent = '';
+    }
+
+    function showError(message) {
+      els.errorBanner.textContent = message;
+      els.errorBanner.classList.remove('hidden');
+    }
+
+    function clearError() {
+      els.errorBanner.classList.add('hidden');
+      els.errorBanner.textContent = '';
+    }
+
+    async function fetchYahooData(endpoint) {
+      const response = await fetch(`${YAHOO_WORKER}${endpoint}`);
+      if (!response.ok) {
+        throw new Error(`Worker returned ${response.status}`);
+      }
+
+      const json = await response.json();
+      if (json.chart && json.chart.error) {
+        throw new Error(json.chart.error.description || 'Yahoo chart request failed');
+      }
+      if (json.finance && json.finance.error) {
+        throw new Error(json.finance.error.description || 'Yahoo finance request failed');
+      }
+      return json;
+    }
+
+    async function fetchHistoricalPrices(ticker, startDate, endDate) {
+      const start = Math.floor(startDate.getTime() / 1000);
+      const endExclusive = Math.floor(addDays(endDate, 1).getTime() / 1000);
+      const endpoint = `v8/finance/chart/${encodeURIComponent(ticker)}?period1=${start}&period2=${endExclusive}&interval=1d&includePrePost=false&events=div%2Csplits`;
+      const json = await fetchYahooData(endpoint);
+      const result = json.chart && json.chart.result ? json.chart.result[0] : null;
+      if (!result) {
+        throw new Error('No historical data returned for this ticker.');
+      }
+
+      const timestamps = result.timestamp || [];
+      const closes = (((result.indicators || {}).quote || [])[0] || {}).close || [];
+      const prices = [];
+
+      for (let index = 0; index < timestamps.length; index += 1) {
+        const close = closes[index];
+        if (!Number.isFinite(close)) {
+          continue;
+        }
+        const timestamp = timestamps[index] * 1000;
+        prices.push({
+          date: new Date(timestamp),
+          timestamp,
+          close: roundTo(close, 2)
+        });
+      }
+
+      if (prices.length < 2) {
+        throw new Error('Not enough daily data was returned for the selected range.');
+      }
+
+      return {
+        meta: result.meta || {},
+        prices
+      };
+    }
+
+    function roundTo(value, places) {
+      const factor = 10 ** places;
+      return Math.round((value + Number.EPSILON) * factor) / factor;
+    }
+
+    function getOptionStrike(targetPrice, direction) {
+      const increment = targetPrice >= 100 ? 5 : 1;
+      if (direction === 'up') {
+        return Math.ceil(targetPrice / increment) * increment;
+      }
+      return Math.floor(targetPrice / increment) * increment;
+    }
+
+    function erf(x) {
+      const sign = x < 0 ? -1 : 1;
+      const absX = Math.abs(x);
+      const a1 = 0.254829592;
+      const a2 = -0.284496736;
+      const a3 = 1.421413741;
+      const a4 = -1.453152027;
+      const a5 = 1.061405429;
+      const p = 0.3275911;
+      const t = 1 / (1 + p * absX);
+      const y = 1 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-absX * absX);
+      return sign * y;
+    }
+
+    function normCdf(x) {
+      return 0.5 * (1 + erf(x / Math.sqrt(2)));
+    }
+
+    function blackScholesCallPrice(spot, strike, daysToExpiry, volatility, riskFreeRate) {
+      const time = daysToExpiry / 365;
+      if (time <= 0) {
+        return Math.max(spot - strike, 0);
+      }
+      if (volatility <= 0) {
+        return Math.max(spot - strike * Math.exp(-riskFreeRate * time), 0);
+      }
+      const sqrtTime = Math.sqrt(time);
+      const d1 = (Math.log(spot / strike) + (riskFreeRate + (volatility * volatility) / 2) * time) / (volatility * sqrtTime);
+      const d2 = d1 - volatility * sqrtTime;
+      return spot * normCdf(d1) - strike * Math.exp(-riskFreeRate * time) * normCdf(d2);
+    }
+
+    function blackScholesPutPrice(spot, strike, daysToExpiry, volatility, riskFreeRate) {
+      const time = daysToExpiry / 365;
+      if (time <= 0) {
+        return Math.max(strike - spot, 0);
+      }
+      const callPrice = blackScholesCallPrice(spot, strike, daysToExpiry, volatility, riskFreeRate);
+      return callPrice - spot + strike * Math.exp(-riskFreeRate * time);
+    }
+
+    function validateSettings(settings) {
+      if (!/^[A-Za-z.\-]{1,10}$/.test(settings.ticker)) {
+        throw new Error('Ticker must contain only letters, dot, or dash.');
+      }
+      if (settings.startDate >= settings.endDate) {
+        throw new Error('Start date must be earlier than end date.');
+      }
+      if (!EXPIRATION_PRESETS[settings.expirationPreset]) {
+        throw new Error('Choose a valid expiration cadence.');
+      }
+      if (!Number.isFinite(settings.putItmPercent) || settings.putItmPercent < 0) {
+        throw new Error('Put ITM percentage must be zero or greater.');
+      }
+      if (!Number.isFinite(settings.callOtmPercent) || settings.callOtmPercent < 0) {
+        throw new Error('Call OTM percentage must be zero or greater.');
+      }
+      if (settings.iv !== null && (!Number.isFinite(settings.iv) || settings.iv <= 0)) {
+        throw new Error('IV must be greater than zero when provided.');
+      }
+      if (!Number.isFinite(settings.riskFreeRate) || settings.riskFreeRate < 0) {
+        throw new Error('Risk-free rate must be zero or greater.');
+      }
+    }
+
+    function parseRequiredPercentInput(rawValue) {
+      const trimmed = rawValue.trim();
+      if (!trimmed) {
+        throw new Error('IV is required.');
+      }
+
+      const normalized = trimmed.replace(/,/g, '');
+      if (!/^(?:\d+|\d+\.\d+|\.\d+)$/.test(normalized)) {
+        throw new Error('IV must be a valid positive number.');
+      }
+
+      return Number.parseFloat(normalized) / 100;
+    }
+
+    function getSettingsFromForm() {
+      return {
+        ticker: els.ticker.value.trim().toUpperCase(),
+        startDate: parseDateInput(els.startDate.value),
+        endDate: parseDateInput(els.endDate.value),
+        expirationPreset: els.expirationPreset.value,
+        putItmPercent: Number.parseFloat(els.putItm.value),
+        callOtmPercent: Number.parseFloat(els.callOtm.value),
+        iv: parseRequiredPercentInput(els.iv.value),
+        riskFreeRate: Number.parseFloat(els.rate.value) / 100
+      };
+    }
+
+    function saveSettings(settings) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        ticker: settings.ticker,
+        startDate: formatDate(settings.startDate),
+        endDate: formatDate(settings.endDate),
+        expirationPreset: settings.expirationPreset,
+        putItmPercent: settings.putItmPercent,
+        callOtmPercent: settings.callOtmPercent,
+        iv: settings.iv === null ? '' : roundTo(settings.iv * 100, 2),
+        riskFreeRate: roundTo(settings.riskFreeRate * 100, 2)
+      }));
+    }
+
+    function loadSettings() {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        return;
+      }
+      try {
+        const saved = JSON.parse(raw);
+        if (saved.ticker) {
+          els.ticker.value = saved.ticker;
+        }
+        if (saved.startDate) {
+          els.startDate.value = saved.startDate;
+        }
+        if (saved.endDate) {
+          els.endDate.value = saved.endDate;
+        }
+        if (saved.expirationPreset && EXPIRATION_PRESETS[saved.expirationPreset]) {
+          els.expirationPreset.value = saved.expirationPreset;
+        }
+        if (saved.putItmPercent !== undefined) {
+          els.putItm.value = saved.putItmPercent;
+        }
+        if (saved.callOtmPercent !== undefined) {
+          els.callOtm.value = saved.callOtmPercent;
+        }
+        if (saved.iv !== undefined && saved.iv !== '') {
+          els.iv.value = saved.iv;
+        }
+        if (saved.riskFreeRate !== undefined) {
+          els.rate.value = saved.riskFreeRate;
+        }
+      } catch (error) {
+        console.warn('Could not load saved wheel settings.', error);
+      }
+    }
+
+    function findExpirationIndex(prices, entryIndex, expirationPreset) {
+      const target = getTargetExpirationDate(prices[entryIndex].date, expirationPreset);
+      if (!target) {
+        return -1;
+      }
+      for (let index = entryIndex + 1; index < prices.length; index += 1) {
+        if (prices[index].timestamp >= target.getTime()) {
+          return index;
+        }
+      }
+      return -1;
+    }
+
+    function classifyLeg(mode, assigned) {
+      if (mode === 'put') {
+        return assigned ? 'Put Assigned' : 'Put Expired OTM';
+      }
+      return assigned ? 'Call Assigned' : 'Call Expired OTM';
+    }
+
+    function runWheelBacktest(prices, settings) {
+      const trades = [];
+      const firstPrice = prices[0].close;
+      const finalPrice = prices[prices.length - 1].close;
+      const firstPutStrike = getOptionStrike(firstPrice * (1 + settings.putItmPercent / 100), 'up');
+      const initialCapital = roundTo(firstPutStrike * CONTRACT_SIZE, 2);
+      let index = 0;
+      let mode = 'put';
+      let cash = initialCapital;
+      let shares = 0;
+      let totalPremium = 0;
+      let putAssignedCount = 0;
+      let putExpiredCount = 0;
+      let callAssignedCount = 0;
+      let callExpiredCount = 0;
+      let skippedTailDays = 0;
+
+      while (index < prices.length - 1) {
+        const entry = prices[index];
+        const targetExpirationDate = getTargetExpirationDate(entry.date, settings.expirationPreset);
+        const expiryIndex = findExpirationIndex(prices, index, settings.expirationPreset);
+        if (expiryIndex === -1) {
+          skippedTailDays = prices.length - index - 1;
+          break;
+        }
+
+        const startValue = cash + shares * entry.close;
+        const expiry = prices[expiryIndex];
+        const calendarDaysToExpiry = Math.max(1, Math.round((startOfUtcDay(targetExpirationDate).getTime() - startOfUtcDay(entry.date).getTime()) / (24 * 60 * 60 * 1000)));
+        const isPut = mode === 'put';
+        const rawTarget = isPut
+          ? entry.close * (1 + settings.putItmPercent / 100)
+          : entry.close * (1 + settings.callOtmPercent / 100);
+        const strike = getOptionStrike(rawTarget, 'up');
+        const premiumPerShare = isPut
+          ? blackScholesPutPrice(entry.close, strike, calendarDaysToExpiry, settings.iv, settings.riskFreeRate)
+          : blackScholesCallPrice(entry.close, strike, calendarDaysToExpiry, settings.iv, settings.riskFreeRate);
+        const premiumCollected = roundTo(premiumPerShare * CONTRACT_SIZE, 2);
+        cash += premiumCollected;
+        totalPremium += premiumCollected;
+
+        let assigned;
+        if (isPut) {
+          assigned = expiry.close < strike;
+          if (assigned) {
+            cash -= strike * CONTRACT_SIZE;
+            shares = CONTRACT_SIZE;
+            mode = 'call';
+            putAssignedCount += 1;
+          } else {
+            putExpiredCount += 1;
+          }
+        } else {
+          assigned = expiry.close > strike;
+          if (assigned) {
+            cash += strike * CONTRACT_SIZE;
+            shares = 0;
+            mode = 'put';
+            callAssignedCount += 1;
+          } else {
+            callExpiredCount += 1;
+          }
+        }
+
+        const portfolioValue = cash + shares * expiry.close;
+        const tradeProfit = roundTo(portfolioValue - startValue, 2);
+        const cumulativeStrategyPL = roundTo(portfolioValue - initialCapital, 2);
+        const cumulativeHoldPL = roundTo((expiry.close - firstPrice) * CONTRACT_SIZE, 2);
+        const status = classifyLeg(isPut ? 'put' : 'call', assigned);
+
+        trades.push({
+          leg: isPut ? 'Cash-Secured Put' : 'Covered Call',
+          entryDate: entry.date,
+          entryClose: entry.close,
+          expirationDate: expiry.date,
+          expirationClose: expiry.close,
+          strike,
+          calendarDaysToExpiry,
+          moneynessPercent: isPut ? settings.putItmPercent : settings.callOtmPercent,
+          moneynessLabel: isPut ? 'ITM Put' : 'OTM Call',
+          premiumCollected,
+          status,
+          tradeProfit,
+          cumulativeStrategyPL,
+          cumulativeHoldPL,
+          sharesAfterExpiry: shares,
+          cashAfterExpiry: roundTo(cash, 2)
+        });
+
+        index = expiryIndex + 1;
+      }
+
+      const finalPortfolioValue = roundTo(cash + shares * finalPrice, 2);
+      const holdFinalPL = roundTo((finalPrice - firstPrice) * CONTRACT_SIZE, 2);
+      const totalWheelPL = roundTo(finalPortfolioValue - initialCapital, 2);
+
+      return {
+        trades,
+        totalPremium: roundTo(totalPremium, 2),
+        totalWheelPL,
+        totalHoldPL: holdFinalPL,
+        differenceVsHold: roundTo(totalWheelPL - holdFinalPL, 2),
+        putAssignedCount,
+        putExpiredCount,
+        callAssignedCount,
+        callExpiredCount,
+        skippedTailDays,
+        startPrice: firstPrice,
+        endPrice: finalPrice,
+        totalTradingDays: prices.length,
+        finalDate: prices[prices.length - 1].date,
+        endingCash: roundTo(cash, 2),
+        endingShareCount: shares,
+        initialCapital,
+        firstPutStrike
+      };
+    }
+
+    function renderSummary(result, settings, meta) {
+      const shareCycles = result.callAssignedCount + result.callExpiredCount;
+      const putCycles = result.putAssignedCount + result.putExpiredCount;
+      const cards = [
+        {
+          label: 'Completed Cycles',
+          value: String(result.trades.length),
+          note: `${result.totalTradingDays} daily closes analyzed`
+        },
+        {
+          label: 'Put Cycles',
+          value: String(putCycles),
+          note: `${result.putAssignedCount} assigned, ${result.putExpiredCount} expired OTM`
+        },
+        {
+          label: 'Call Cycles',
+          value: String(shareCycles),
+          note: `${result.callAssignedCount} assigned, ${result.callExpiredCount} expired OTM`
+        },
+        {
+          label: 'Wheel P/L',
+          value: formatSignedMoney(result.totalWheelPL),
+          note: `Premium collected ${formatMoney(result.totalPremium)}`
+        },
+        {
+          label: 'Wheel vs Hold',
+          value: formatSignedMoney(result.differenceVsHold),
+          note: `${formatMoney(result.totalWheelPL)} vs ${formatMoney(result.totalHoldPL)}`
+        }
+      ];
+
+      els.summaryGrid.innerHTML = cards.map((card) => `
+        <article class="metric-card glass rounded-[1.5rem] p-5">
+          <p class="font-mono text-xs uppercase tracking-[0.2em] text-slate-500">${card.label}</p>
+          <p class="mt-4 font-display text-3xl font-bold tracking-tight text-ink">${card.value}</p>
+          <div class="mt-2 text-sm text-slate-600">${card.note}</div>
+        </article>
+      `).join('');
+
+      els.resultMeta.innerHTML = `
+        <div class="font-semibold text-slate-700">${meta.longName || settings.ticker}</div>
+        <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}</div>
+        <div>Start ${formatMoney(result.startPrice)} | End ${formatMoney(result.endPrice)}</div>
+      `;
+
+      const detailCards = [
+        {
+          title: 'Wheel recipe',
+          lines: [
+            getPresetLabel(settings.expirationPreset),
+            `${formatPercent(settings.putItmPercent)} ITM cash-secured put`,
+            `${formatPercent(settings.callOtmPercent)} OTM covered call`
+          ]
+        },
+        {
+          title: 'Valuation mode',
+          lines: [
+            `IV: ${formatVolPercent(settings.iv)}`,
+            `Risk-free rate: ${formatPercent(settings.riskFreeRate * 100)}`,
+            'Black-Scholes premium estimate on each cycle'
+          ]
+        },
+        {
+          title: 'Capital and benchmark',
+          lines: [
+            `Initial secured cash: ${formatMoney(result.initialCapital)}`,
+            `First modeled put strike: ${formatMoney(result.firstPutStrike)}`,
+            `Hold benchmark: ${formatMoney(result.totalHoldPL)} on 100 shares`
+          ]
+        },
+        {
+          title: 'Ending state',
+          lines: [
+            `Cash: ${formatMoney(result.endingCash)}`,
+            `Shares: ${result.endingShareCount}`,
+            result.endingShareCount > 0 ? 'The wheel finished in the covered-call leg.' : 'The wheel finished in the cash-secured-put leg.'
+          ]
+        }
+      ];
+
+      els.detailCards.innerHTML = detailCards.map((card) => `
+        <div class="rounded-2xl border border-slate-200 bg-white/70 p-4">
+          <h3 class="text-sm font-bold uppercase tracking-[0.16em] text-slate-500">${card.title}</h3>
+          <div class="mt-3 space-y-2 text-sm text-slate-700">${card.lines.map((line) => `<div>${line}</div>`).join('')}</div>
+        </div>
+      `).join('');
+
+      const totalTrades = Math.max(result.trades.length, 1);
+      const segments = [
+        {
+          label: 'Put Assigned',
+          count: result.putAssignedCount,
+          className: 'linear-gradient(90deg, #b45309 0%, #f59e0b 100%)'
+        },
+        {
+          label: 'Put Expired OTM',
+          count: result.putExpiredCount,
+          className: 'linear-gradient(90deg, #0f766e 0%, #14b8a6 100%)'
+        },
+        {
+          label: 'Call Assigned',
+          count: result.callAssignedCount,
+          className: 'linear-gradient(90deg, #be123c 0%, #fb7185 100%)'
+        },
+        {
+          label: 'Call Expired OTM',
+          count: result.callExpiredCount,
+          className: 'linear-gradient(90deg, #166534 0%, #4ade80 100%)'
+        }
+      ];
+
+      els.statusBreakdown.innerHTML = segments.map((segment) => {
+        const width = (segment.count / totalTrades) * 100;
+        return `
+          <div>
+            <div class="mb-2 flex items-center justify-between text-sm font-semibold text-slate-700">
+              <span>${segment.label}</span>
+              <span>${segment.count} trades · ${formatPercent(width)}</span>
+            </div>
+            <div class="h-4 overflow-hidden rounded-full bg-slate-100">
+              <div class="h-full rounded-full" style="width: ${width}%; min-width: ${segment.count > 0 ? '0.75rem' : '0'}; background: ${segment.className};"></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      const completionNote = result.skippedTailDays > 0
+        ? `The final ${result.skippedTailDays} trading day(s) were omitted because the selected range did not leave enough time for another ${getPresetLabel(settings.expirationPreset)} expiration.`
+        : 'Every displayed wheel cycle had enough time to reach the selected expiration rule.';
+
+      const performanceNote = result.differenceVsHold >= 0
+        ? `Wheel outperformed hold here because estimated premium income and strike selection offset the stock path better than simply owning 100 shares.`
+        : `Hold outperformed wheel here because the stock path produced more directional upside than the wheel captured through estimated premium and assignment flows.`;
+
+      els.tailNote.textContent = `${performanceNote} ${completionNote}`;
+    }
+
+    function renderTrades(result) {
+      if (!result.trades.length) {
+        els.tradeTableBody.innerHTML = `
+          <tr>
+            <td colspan="12" class="px-4 py-10 text-center text-sm text-slate-500">No full wheel cycles fit inside the selected date range. Increase the range or choose a shorter expiration cadence.</td>
+          </tr>
+        `;
+        return;
+      }
+
+      els.tradeTableBody.innerHTML = result.trades.map((trade) => {
+        let statusClass = 'bg-slate-100 text-slate-700';
+        if (trade.status === 'Put Assigned') statusClass = 'bg-amber-100 text-amber-800';
+        if (trade.status === 'Put Expired OTM') statusClass = 'bg-teal-100 text-teal-800';
+        if (trade.status === 'Call Assigned') statusClass = 'bg-rose-100 text-rose-800';
+        if (trade.status === 'Call Expired OTM') statusClass = 'bg-emerald-100 text-emerald-800';
+        const tradeProfitClass = trade.tradeProfit >= 0 ? 'text-green-700' : 'text-red-700';
+        const cumulativeClass = trade.cumulativeStrategyPL >= trade.cumulativeHoldPL ? 'text-green-700' : 'text-red-700';
+
+        return `
+          <tr class="hover:bg-teal-50/40">
+            <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${trade.leg}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.entryDate)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.entryClose)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.expirationDate)}<div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days</div></td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.expirationClose)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}</td>
+            <td class="whitespace-nowrap px-4 py-3 text-slate-700">${trade.moneynessLabel}<div class="mt-1 font-mono text-xs text-slate-400">${formatPercent(trade.moneynessPercent)}</div></td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.premiumCollected)}</td>
+            <td class="whitespace-nowrap px-4 py-3"><span class="status-pill ${statusClass}">${trade.status}</span></td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${tradeProfitClass}">${formatSignedMoney(trade.tradeProfit)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${cumulativeClass}">${formatSignedMoney(trade.cumulativeStrategyPL)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatSignedMoney(trade.cumulativeHoldPL)}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function renderResult(settings, meta, result) {
+      renderSummary(result, settings, meta);
+      renderTrades(result);
+      els.resultsSection.classList.remove('hidden');
+      els.exportButton.disabled = !result.trades.length;
+    }
+
+    function toCsvValue(value) {
+      if (value === null || value === undefined) {
+        return '';
+      }
+      const stringValue = String(value);
+      if (/[",\n]/.test(stringValue)) {
+        return `"${stringValue.replace(/"/g, '""')}"`;
+      }
+      return stringValue;
+    }
+
+    function exportCsv() {
+      if (!state.result || !state.settings) {
+        return;
+      }
+
+      const { result, settings } = state;
+      const lines = [];
+      lines.push(['Ticker', settings.ticker].map(toCsvValue).join(','));
+      lines.push(['Start Date', formatDate(settings.startDate)].map(toCsvValue).join(','));
+      lines.push(['End Date', formatDate(settings.endDate)].map(toCsvValue).join(','));
+      lines.push(['Expiration Preset', getPresetLabel(settings.expirationPreset)].map(toCsvValue).join(','));
+      lines.push(['Put ITM Percent', settings.putItmPercent].map(toCsvValue).join(','));
+      lines.push(['Call OTM Percent', settings.callOtmPercent].map(toCsvValue).join(','));
+      lines.push(['IV Percent', roundTo(settings.iv * 100, 2)].map(toCsvValue).join(','));
+      lines.push(['Risk Free Rate Percent', roundTo(settings.riskFreeRate * 100, 2)].map(toCsvValue).join(','));
+      lines.push(['Initial Capital', result.initialCapital].map(toCsvValue).join(','));
+      lines.push(['Total Premium', result.totalPremium].map(toCsvValue).join(','));
+      lines.push(['Wheel PL', result.totalWheelPL].map(toCsvValue).join(','));
+      lines.push(['Hold PL', result.totalHoldPL].map(toCsvValue).join(','));
+      lines.push(['Difference vs Hold', result.differenceVsHold].map(toCsvValue).join(','));
+      lines.push([]);
+      lines.push([
+        'Leg',
+        'Entry Date',
+        'Entry Price',
+        'Expiration Date',
+        'Expiration Price',
+        'Strike',
+        'Moneyness Label',
+        'Moneyness Percent',
+        'Premium Collected',
+        'Status',
+        'Trade PL',
+        'Cumulative Wheel PL',
+        'Cumulative Hold PL'
+      ].map(toCsvValue).join(','));
+
+      result.trades.forEach((trade) => {
+        lines.push([
+          trade.leg,
+          formatDate(trade.entryDate),
+          trade.entryClose,
+          formatDate(trade.expirationDate),
+          trade.expirationClose,
+          trade.strike,
+          trade.moneynessLabel,
+          trade.moneynessPercent,
+          trade.premiumCollected,
+          trade.status,
+          trade.tradeProfit,
+          trade.cumulativeStrategyPL,
+          trade.cumulativeHoldPL
+        ].map(toCsvValue).join(','));
+      });
+
+      const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${settings.ticker}_wheel_strategy.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    async function handleSubmit(event) {
+      event.preventDefault();
+      clearError();
+      clearStatus();
+      els.resultsSection.classList.add('hidden');
+      els.exportButton.disabled = true;
+
+      try {
+        const settings = getSettingsFromForm();
+        validateSettings(settings);
+        saveSettings(settings);
+        setStatus(`Fetching ${settings.ticker} daily history and running the wheel backtest...`, 'info');
+
+        els.runButton.disabled = true;
+        els.runButton.textContent = 'Running...';
+
+        const historical = await fetchHistoricalPrices(settings.ticker, settings.startDate, settings.endDate);
+        const result = runWheelBacktest(historical.prices, settings);
+        state.result = result;
+        state.settings = settings;
+
+        renderResult(settings, historical.meta, result);
+        setStatus(`Wheel backtest complete: ${result.trades.length} cycle(s) processed for ${settings.ticker}.`, 'success');
+      } catch (error) {
+        console.error(error);
+        showError(error.message || 'The analysis failed.');
+      } finally {
+        els.runButton.disabled = false;
+        els.runButton.textContent = 'Run Wheel Analysis';
+      }
+    }
+
+    function initialize() {
+      setDefaultDates();
+      loadSettings();
+      els.form.addEventListener('submit', handleSubmit);
+      els.exportButton.addEventListener('click', exportCsv);
+    }
+
+    initialize();
+  </script>
+</body>
+</html>
