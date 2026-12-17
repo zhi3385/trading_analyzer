@@ -12,6 +12,11 @@
         mode: 'third-friday-months',
         months: 1
       },
+      weekly: {
+        label: 'Weekly',
+        mode: 'friday-weeks',
+        weeks: 1
+      },
       biweekly: {
         label: 'Bi-weekly Friday',
         mode: 'friday-weeks',
@@ -155,7 +160,7 @@
           <div class="mt-4 max-w-3xl">
             <h1 class="font-display text-4xl font-bold tracking-tight text-ink sm:text-5xl">Alternate between cash-secured puts and covered calls.</h1>
             <p class="mt-4 max-w-2xl text-base leading-7 text-slate-600 sm:text-lg">
-              Enter a ticker, choose an expiration cadence, then model a wheel strategy that starts by selling a cash-secured put with your chosen ITM percentage. When shares are assigned, the model switches to covered calls using your chosen OTM percentage until the shares are called away, then returns to the put leg. Total wheel P/L is compared with simply holding 100 shares over the same dates.
+              Enter a ticker, choose an expiration cadence, then model a wheel strategy entered at Monday's open and exited at the selected Friday close. It starts by selling a cash-secured put with your chosen ITM percentage; when shares are assigned, the model switches to covered calls using your chosen OTM percentage until the shares are called away, then returns to the put leg. Total wheel P/L is compared with simply holding 100 shares over the same dates.
             </p>
           </div>
 
@@ -189,6 +194,7 @@
                 <span class="mb-2 block text-sm font-semibold text-slate-700">Expiration Cadence</span>
                 <select id="expirationPresetInput" name="expirationPreset" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-semibold shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
                   <option value="monthly">Monthly 3rd Friday</option>
+                  <option value="weekly">Weekly</option>
                   <option value="biweekly">Bi-weekly Friday</option>
                   <option value="sixWeek">6-week Friday</option>
                   <option value="bimonthly">2-month 3rd Friday</option>
@@ -273,7 +279,7 @@
             <p class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Wheel Ledger</p>
             <h2 class="mt-2 font-display text-2xl font-bold text-ink">Historical wheel outcomes</h2>
           </div>
-          <p class="max-w-2xl text-sm text-slate-600">Each row represents one full option cycle. The strategy starts with enough cash to secure the first modeled put strike, then records wheel P/L versus a benchmark that buys and holds 100 shares from the first available date.</p>
+          <p class="max-w-2xl text-sm text-slate-600">Each row represents one full option cycle from Monday open to the selected Friday close. The strategy starts with enough cash to secure the first modeled put strike, then records wheel P/L versus a benchmark that buys and holds 100 shares from the first available date.</p>
         </div>
 
         <div class="table-wrap mt-6 rounded-2xl border border-slate-200 bg-white/70">
@@ -282,9 +288,9 @@
               <tr>
                 <th class="px-4 py-3">Leg</th>
                 <th class="px-4 py-3">Entry</th>
-                <th class="px-4 py-3">Entry Px</th>
+                <th class="px-4 py-3">Entry Open</th>
                 <th class="px-4 py-3">Expiry</th>
-                <th class="px-4 py-3">Expiry Px</th>
+                <th class="px-4 py-3">Exit Close</th>
                 <th class="px-4 py-3">Strike</th>
                 <th class="px-4 py-3">Moneyness</th>
                 <th class="px-4 py-3">Premium</th>
@@ -489,6 +495,7 @@
 
       const timestamps = result.timestamp || [];
       const closes = (((result.indicators || {}).quote || [])[0] || {}).close || [];
+      const opens = (((result.indicators || {}).quote || [])[0] || {}).open || [];
       const prices = [];
 
       for (let index = 0; index < timestamps.length; index += 1) {
@@ -500,6 +507,7 @@
         prices.push({
           date: new Date(timestamp),
           timestamp,
+          open: Number.isFinite(opens[index]) ? roundTo(opens[index], 2) : null,
           close: roundTo(close, 2)
         });
       }
@@ -673,8 +681,19 @@
       if (!target) {
         return -1;
       }
+      let expirationIndex = -1;
       for (let index = entryIndex + 1; index < prices.length; index += 1) {
-        if (prices[index].timestamp >= target.getTime()) {
+        const priceDate = startOfUtcDay(prices[index].date).getTime();
+        if (priceDate === target.getTime()) return index;
+        if (priceDate > target.getTime()) return expirationIndex;
+        expirationIndex = index;
+      }
+      return -1;
+    }
+
+    function findNextMondayIndex(prices, startIndex) {
+      for (let index = startIndex; index < prices.length; index += 1) {
+        if (prices[index].date.getUTCDay() === 1 && Number.isFinite(prices[index].open)) {
           return index;
         }
       }
@@ -692,7 +711,9 @@
       const trades = [];
       const firstPrice = prices[0].close;
       const finalPrice = prices[prices.length - 1].close;
-      const firstPutStrike = getOptionStrike(firstPrice * (1 + settings.putItmPercent / 100), 'up');
+      const firstEntryIndex = findNextMondayIndex(prices, 0);
+      const firstEntryPrice = firstEntryIndex === -1 ? firstPrice : prices[firstEntryIndex].open;
+      const firstPutStrike = getOptionStrike(firstEntryPrice * (1 + settings.putItmPercent / 100), 'up');
       const initialCapital = roundTo(firstPutStrike * CONTRACT_SIZE, 2);
       let index = 0;
       let mode = 'put';
@@ -706,25 +727,28 @@
       let skippedTailDays = 0;
 
       while (index < prices.length - 1) {
-        const entry = prices[index];
+        const entryIndex = findNextMondayIndex(prices, index);
+        if (entryIndex === -1) break;
+
+        const entry = prices[entryIndex];
         const targetExpirationDate = getTargetExpirationDate(entry.date, settings.expirationPreset);
-        const expiryIndex = findExpirationIndex(prices, index, settings.expirationPreset);
+        const expiryIndex = findExpirationIndex(prices, entryIndex, settings.expirationPreset);
         if (expiryIndex === -1) {
-          skippedTailDays = prices.length - index - 1;
+          skippedTailDays = prices.length - entryIndex - 1;
           break;
         }
 
-        const startValue = cash + shares * entry.close;
+        const startValue = cash + shares * entry.open;
         const expiry = prices[expiryIndex];
         const calendarDaysToExpiry = Math.max(1, Math.round((startOfUtcDay(targetExpirationDate).getTime() - startOfUtcDay(entry.date).getTime()) / (24 * 60 * 60 * 1000)));
         const isPut = mode === 'put';
         const rawTarget = isPut
-          ? entry.close * (1 + settings.putItmPercent / 100)
-          : entry.close * (1 + settings.callOtmPercent / 100);
+          ? entry.open * (1 + settings.putItmPercent / 100)
+          : entry.open * (1 + settings.callOtmPercent / 100);
         const strike = getOptionStrike(rawTarget, 'up');
         const premiumPerShare = isPut
-          ? blackScholesPutPrice(entry.close, strike, calendarDaysToExpiry, settings.iv, settings.riskFreeRate)
-          : blackScholesCallPrice(entry.close, strike, calendarDaysToExpiry, settings.iv, settings.riskFreeRate);
+          ? blackScholesPutPrice(entry.open, strike, calendarDaysToExpiry, settings.iv, settings.riskFreeRate)
+          : blackScholesCallPrice(entry.open, strike, calendarDaysToExpiry, settings.iv, settings.riskFreeRate);
         const premiumCollected = roundTo(premiumPerShare * CONTRACT_SIZE, 2);
         cash += premiumCollected;
         totalPremium += premiumCollected;
@@ -761,7 +785,7 @@
         trades.push({
           leg: isPut ? 'Cash-Secured Put' : 'Covered Call',
           entryDate: entry.date,
-          entryClose: entry.close,
+          entryOpen: entry.open,
           expirationDate: expiry.date,
           expirationClose: expiry.close,
           strike,
@@ -813,7 +837,7 @@
         {
           label: 'Completed Cycles',
           value: String(result.trades.length),
-          note: `${result.totalTradingDays} daily closes analyzed`
+          note: `${result.totalTradingDays} daily sessions analyzed`
         },
         {
           label: 'Put Cycles',
@@ -848,6 +872,7 @@
       els.resultMeta.innerHTML = `
         <div class="font-semibold text-slate-700">${meta.longName || settings.ticker}</div>
         <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}</div>
+        <div>Entries use Monday open; exits use the selected Friday close.</div>
         <div>Start ${formatMoney(result.startPrice)} | End ${formatMoney(result.endPrice)}</div>
       `;
 
@@ -966,7 +991,7 @@
           <tr class="hover:bg-teal-50/40">
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${trade.leg}</td>
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.entryDate)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.entryClose)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.entryOpen)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.expirationDate)}<div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days</div></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.expirationClose)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}</td>
@@ -1023,9 +1048,9 @@
       lines.push([
         'Leg',
         'Entry Date',
-        'Entry Price',
+        'Entry Open',
         'Expiration Date',
-        'Expiration Price',
+        'Exit Close',
         'Strike',
         'Moneyness Label',
         'Moneyness Percent',
@@ -1040,7 +1065,7 @@
         lines.push([
           trade.leg,
           formatDate(trade.entryDate),
-          trade.entryClose,
+          trade.entryOpen,
           formatDate(trade.expirationDate),
           trade.expirationClose,
           trade.strike,

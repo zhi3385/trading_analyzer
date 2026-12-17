@@ -48,15 +48,16 @@
       <a href="./index.html" class="rounded-full bg-white/70 px-4 py-2 transition hover:bg-white">Home</a>
       <a href="./covered_call.html" class="rounded-full bg-white/70 px-4 py-2 transition hover:bg-white">Covered Call</a>
       <span class="rounded-full bg-slate-900 px-4 py-2 text-white">Bull Call Spread</span>
+      <a href="./wheel_strategy.html" class="rounded-full bg-white/70 px-4 py-2 transition hover:bg-white">Wheel Strategy</a>
     </nav>
 
     <section class="glass overflow-hidden rounded-[2rem]">
       <div class="grid gap-8 lg:grid-cols-[1.1fr_0.9fr]">
         <div class="px-6 pb-8 pt-8 sm:px-8 lg:px-10 lg:pb-10 lg:pt-10">
           <p class="font-mono text-xs uppercase tracking-[0.28em] text-slate-500">Bull Call Spread</p>
-          <h1 class="mt-4 font-['Space_Grotesk'] text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">Test a symmetric ITM/OTM call spread with third-Friday expirations.</h1>
+          <h1 class="mt-4 font-['Space_Grotesk'] text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">Test a symmetric ITM/OTM call spread across selectable expiration cycles.</h1>
           <p class="mt-4 max-w-3xl text-base leading-7 text-slate-600 sm:text-lg">
-            This page uses a stock-only approximation for a one-lot bull call spread. For an entry stock price of $400 and a spread width of $40, the modeled position buys the $380 call and sells the $420 call, pays a $20 debit, and can settle at up to $40 if the stock finishes at or above $420. Net max profit is therefore $20 per share, or $2,000 per one-contract spread.
+            This page uses a stock-only approximation for a one-lot bull call spread. Each cycle opens on the Monday open and exits on the selected Friday close. For an entry stock price of $400 and a spread width of $40, the modeled position buys the $380 call and sells the $420 call, pays a $20 debit, and can settle at up to $40 if the stock finishes at or above $420. Net max profit is therefore $20 per share, or $2,000 per one-contract spread.
           </p>
           <div class="mt-8 rounded-[1.5rem] border border-slate-200 bg-white/60 p-5 text-sm text-slate-600">
             The model assumes the long ITM and short OTM calls have roughly offsetting extrinsic value. Debit is approximated as half the spread width, payoff at expiration is based on intrinsic value only, and a flat stock near the entry price is therefore modeled as roughly breakeven.
@@ -71,8 +72,14 @@
                 <input id="tickerInput" type="text" value="SPY" autocomplete="off" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-semibold uppercase tracking-[0.08em] shadow-sm outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100">
               </label>
               <label class="block">
-                <span class="mb-2 block text-sm font-semibold text-slate-700">Months Ahead to 3rd Friday</span>
-                <input id="monthsInput" type="number" min="1" max="6" step="1" value="1" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-semibold shadow-sm outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100">
+                <span class="mb-2 block text-sm font-semibold text-slate-700">Expiration Cadence</span>
+                <select id="expirationPresetInput" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-semibold shadow-sm outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100">
+                  <option value="monthly">Monthly 3rd Friday</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="biweekly">Bi-weekly Friday</option>
+                  <option value="sixWeek">6-week Friday</option>
+                  <option value="bimonthly">2-month 3rd Friday</option>
+                </select>
               </label>
               <label class="block">
                 <span class="mb-2 block text-sm font-semibold text-slate-700">Start Date</span>
@@ -124,13 +131,13 @@
             <thead class="bg-slate-50 text-left text-xs font-bold uppercase tracking-[0.18em] text-slate-500">
               <tr>
                 <th class="px-4 py-3">Entry</th>
-                <th class="px-4 py-3">Spot</th>
+                <th class="px-4 py-3">Open</th>
                 <th class="px-4 py-3">Center</th>
                 <th class="px-4 py-3">Lower Call</th>
                 <th class="px-4 py-3">Upper Call</th>
                 <th class="px-4 py-3">Debit</th>
                 <th class="px-4 py-3">Expiry</th>
-                <th class="px-4 py-3">Expiry Spot</th>
+                <th class="px-4 py-3">Exit Close</th>
                 <th class="px-4 py-3">Spread Value</th>
                 <th class="px-4 py-3">P/L</th>
                 <th class="px-4 py-3">Status</th>
@@ -147,6 +154,13 @@
     const YAHOO_WORKER = 'https://divine-scene-fda6.niels-liu.workers.dev/';
     const STORAGE_KEY = 'bull-call-spread-test:v1';
     const CONTRACT_SIZE = 100;
+    const EXPIRATION_PRESETS = {
+      monthly: { label: 'Monthly 3rd Friday', mode: 'third-friday-months', months: 1 },
+      weekly: { label: 'Weekly', mode: 'friday-weeks', weeks: 1 },
+      biweekly: { label: 'Bi-weekly Friday', mode: 'friday-weeks', weeks: 2 },
+      sixWeek: { label: '6-week Friday', mode: 'friday-weeks', weeks: 6 },
+      bimonthly: { label: '2-month 3rd Friday', mode: 'third-friday-months', months: 2 }
+    };
 
     const state = {
       result: null,
@@ -156,7 +170,7 @@
     const els = {
       form: document.getElementById('spreadForm'),
       ticker: document.getElementById('tickerInput'),
-      months: document.getElementById('monthsInput'),
+      expirationPreset: document.getElementById('expirationPresetInput'),
       startDate: document.getElementById('startDateInput'),
       endDate: document.getElementById('endDateInput'),
       width: document.getElementById('widthInput'),
@@ -269,14 +283,31 @@
       return new Date(Date.UTC(year, monthIndex, 1 + daysUntilFriday + 14));
     }
 
-    function getTargetExpirationDate(entryDate, monthsToExpire) {
+    function getTargetExpirationDate(entryDate, expirationPresetKey) {
+      const preset = EXPIRATION_PRESETS[expirationPresetKey];
+      if (!preset) return null;
+
       const normalizedEntry = startOfUtcDay(entryDate);
-      const targetMonth = new Date(Date.UTC(
-        normalizedEntry.getUTCFullYear(),
-        normalizedEntry.getUTCMonth() + monthsToExpire,
-        1
-      ));
-      return getThirdFriday(targetMonth.getUTCFullYear(), targetMonth.getUTCMonth());
+      if (preset.mode === 'friday-weeks') {
+        const mondayDistance = normalizedEntry.getUTCDay() === 1 ? 0 : (8 - normalizedEntry.getUTCDay()) % 7;
+        const monday = addDays(normalizedEntry, mondayDistance);
+        const firstFriday = addDays(monday, 4);
+        return addDays(firstFriday, (preset.weeks - 1) * 7);
+      }
+
+      let expiration;
+      if (expirationPresetKey === 'bimonthly') {
+        const targetMonth = addUtcMonths(normalizedEntry, 2);
+        expiration = getThirdFriday(targetMonth.getUTCFullYear(), targetMonth.getUTCMonth());
+      } else {
+        const currentMonth = new Date(Date.UTC(normalizedEntry.getUTCFullYear(), normalizedEntry.getUTCMonth(), 1));
+        expiration = getThirdFriday(currentMonth.getUTCFullYear(), currentMonth.getUTCMonth());
+        if (expiration < normalizedEntry) {
+          const nextMonth = addUtcMonths(currentMonth, 1);
+          expiration = getThirdFriday(nextMonth.getUTCFullYear(), nextMonth.getUTCMonth());
+        }
+      }
+      return expiration;
     }
 
     async function fetchYahooData(endpoint) {
@@ -302,14 +333,16 @@
       }
       const timestamps = result.timestamp || [];
       const closes = (((result.indicators || {}).quote || [])[0] || {}).close || [];
+      const opens = (((result.indicators || {}).quote || [])[0] || {}).open || [];
       const prices = [];
       for (let index = 0; index < timestamps.length; index += 1) {
-        if (!Number.isFinite(closes[index])) {
+        if (!Number.isFinite(closes[index]) || !Number.isFinite(opens[index])) {
           continue;
         }
         prices.push({
           date: new Date(timestamps[index] * 1000),
           timestamp: timestamps[index] * 1000,
+          open: roundTo(opens[index], 2),
           close: roundTo(closes[index], 2)
         });
       }
@@ -325,7 +358,7 @@
     function getSettingsFromForm() {
       return {
         ticker: els.ticker.value.trim().toUpperCase(),
-        monthsToExpire: Number.parseInt(els.months.value, 10),
+        expirationPreset: els.expirationPreset.value,
         startDate: parseDateInput(els.startDate.value),
         endDate: parseDateInput(els.endDate.value),
         spreadWidth: Number.parseFloat(els.width.value)
@@ -339,8 +372,8 @@
       if (settings.startDate >= settings.endDate) {
         throw new Error('Start date must be earlier than end date.');
       }
-      if (!Number.isFinite(settings.monthsToExpire) || settings.monthsToExpire < 1 || settings.monthsToExpire > 12) {
-        throw new Error('Months to expire must be between 1 and 12.');
+      if (!EXPIRATION_PRESETS[settings.expirationPreset]) {
+        throw new Error('Select a valid expiration cadence.');
       }
       if (!Number.isFinite(settings.spreadWidth) || settings.spreadWidth <= 0) {
         throw new Error('Spread width must be greater than zero.');
@@ -350,7 +383,7 @@
     function saveSettings(settings) {
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         ticker: settings.ticker,
-        monthsToExpire: settings.monthsToExpire,
+        expirationPreset: settings.expirationPreset,
         startDate: formatDate(settings.startDate),
         endDate: formatDate(settings.endDate),
         spreadWidth: settings.spreadWidth
@@ -365,7 +398,9 @@
       try {
         const saved = JSON.parse(raw);
         if (saved.ticker) els.ticker.value = saved.ticker;
-        if (saved.monthsToExpire) els.months.value = saved.monthsToExpire;
+        if (saved.expirationPreset && EXPIRATION_PRESETS[saved.expirationPreset]) {
+          els.expirationPreset.value = saved.expirationPreset;
+        }
         if (saved.startDate) els.startDate.value = saved.startDate;
         if (saved.endDate) els.endDate.value = saved.endDate;
         if (saved.spreadWidth) els.width.value = saved.spreadWidth;
@@ -374,12 +409,24 @@
       }
     }
 
-    function findExpirationIndex(prices, entryIndex, monthsToExpire) {
-      const targetDate = getTargetExpirationDate(prices[entryIndex].date, monthsToExpire);
-      for (let index = entryIndex + 1; index < prices.length; index += 1) {
-        if (prices[index].timestamp >= targetDate.getTime()) {
+    function findNextMondayIndex(prices, startIndex) {
+      for (let index = startIndex; index < prices.length; index += 1) {
+        if (prices[index].date.getUTCDay() === 1) {
           return index;
         }
+      }
+      return -1;
+    }
+
+    function findExpirationIndex(prices, entryIndex, expirationPreset) {
+      const targetDate = getTargetExpirationDate(prices[entryIndex].date, expirationPreset);
+      if (!targetDate) return -1;
+      let expirationIndex = -1;
+      for (let index = entryIndex + 1; index < prices.length; index += 1) {
+        const priceDate = startOfUtcDay(prices[index].date).getTime();
+        if (priceDate === targetDate.getTime()) return index;
+        if (priceDate > targetDate.getTime()) return expirationIndex;
+        expirationIndex = index;
       }
       return -1;
     }
@@ -406,20 +453,23 @@
       let skippedTailDays = 0;
 
       while (index < prices.length - 1) {
-        const entry = prices[index];
-        const expirationDate = getTargetExpirationDate(entry.date, settings.monthsToExpire);
-        const expiryIndex = findExpirationIndex(prices, index, settings.monthsToExpire);
+        const entryIndex = findNextMondayIndex(prices, index);
+        if (entryIndex === -1) break;
+
+        const entry = prices[entryIndex];
+        const expirationDate = getTargetExpirationDate(entry.date, settings.expirationPreset);
+        const expiryIndex = findExpirationIndex(prices, entryIndex, settings.expirationPreset);
         if (expiryIndex === -1) {
-          skippedTailDays = prices.length - index - 1;
+          skippedTailDays = prices.length - entryIndex - 1;
           break;
         }
 
         const expiry = prices[expiryIndex];
-  const centerStrike = getSpreadCenter(entry.close);
-  const lowerStrike = roundTo(centerStrike - halfWidth, 2);
-  const upperStrike = roundTo(centerStrike + halfWidth, 2);
+        const centerStrike = getSpreadCenter(entry.open);
+        const lowerStrike = roundTo(centerStrike - halfWidth, 2);
+        const upperStrike = roundTo(centerStrike + halfWidth, 2);
         const spreadValuePerShare = clamp(expiry.close - lowerStrike, 0, settings.spreadWidth);
-  const spreadValue = roundTo(spreadValuePerShare * CONTRACT_SIZE, 2);
+        const spreadValue = roundTo(spreadValuePerShare * CONTRACT_SIZE, 2);
         const tradePL = roundTo(spreadValue - debit, 2);
         const status = classifyTrade(tradePL, spreadValuePerShare, settings.spreadWidth);
         const calendarDays = Math.max(1, Math.round((startOfUtcDay(expirationDate).getTime() - startOfUtcDay(entry.date).getTime()) / (24 * 60 * 60 * 1000)));
@@ -431,7 +481,7 @@
 
         trades.push({
           entryDate: entry.date,
-          entryClose: entry.close,
+          entryOpen: entry.open,
           centerStrike,
           lowerStrike,
           upperStrike,
@@ -468,7 +518,7 @@
 
     function renderSummary(result, settings, meta) {
       const cards = [
-        { label: 'Completed Entries', value: String(result.trades.length), note: `${settings.monthsToExpire} month(s) ahead to 3rd Friday` },
+        { label: 'Completed Entries', value: String(result.trades.length), note: EXPIRATION_PRESETS[settings.expirationPreset].label },
         { label: 'Total P/L', value: formatSignedMoney(result.totalPL), note: `Avg ${formatSignedMoney(result.averagePL)} per spread` },
         { label: 'Hold 100 Shares', value: formatSignedMoney(result.holdPL), note: `${formatMoney(result.startPrice)} to ${formatMoney(result.endPrice)}` },
         { label: 'Spread vs Hold', value: formatSignedMoney(result.differenceVsHold), note: `${formatSignedMoney(result.totalPL)} spread minus ${formatSignedMoney(result.holdPL)} hold` },
@@ -486,12 +536,13 @@
       `).join('');
 
       const tailText = result.skippedTailDays > 0
-        ? `${result.skippedTailDays} trailing trading day(s) were excluded because there was not enough time left to reach the selected third-Friday expiration.`
-        : 'Every possible cycle in the selected range reached a full third-Friday expiration.';
+        ? `${result.skippedTailDays} trailing trading day(s) were excluded because there was not enough time left to complete the selected cycle.`
+        : 'Every possible cycle in the selected range reached a complete expiration.';
 
       els.metaInfo.innerHTML = `
         <div class="font-semibold text-slate-700">${meta.longName || settings.ticker}</div>
         <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}</div>
+        <div>Cadence: ${EXPIRATION_PRESETS[settings.expirationPreset].label}; entries use Monday open and exits use Friday or 3rd-Friday close.</div>
         <div>Hold benchmark: buy 100 shares on the first available date and hold through the final date.</div>
         <div>Flat-stock approximation: near the rounded strike center, the modeled spread settles near breakeven.</div>
         <div>${tailText}</div>
@@ -502,7 +553,7 @@
       if (!result.trades.length) {
         els.tradeTableBody.innerHTML = `
           <tr>
-            <td colspan="11" class="px-4 py-10 text-center text-sm text-slate-500">No full spread cycles fit inside the selected range. Increase the range or reduce the months to expiration.</td>
+            <td colspan="11" class="px-4 py-10 text-center text-sm text-slate-500">No full spread cycles fit inside the selected range. Increase the range or use a shorter expiration cadence.</td>
           </tr>
         `;
         return;
@@ -519,7 +570,7 @@
         return `
           <tr class="hover:bg-emerald-50/40">
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.entryDate)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.entryClose)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.entryOpen)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.centerStrike)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.lowerStrike)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.upperStrike)}</td>
@@ -550,7 +601,7 @@
       const { result, settings } = state;
       const lines = [];
       lines.push(['Ticker', settings.ticker].map(toCsvValue).join(','));
-      lines.push(['Months Ahead to 3rd Friday', settings.monthsToExpire].map(toCsvValue).join(','));
+      lines.push(['Expiration Cadence', EXPIRATION_PRESETS[settings.expirationPreset].label].map(toCsvValue).join(','));
       lines.push(['Start Date', formatDate(settings.startDate)].map(toCsvValue).join(','));
       lines.push(['End Date', formatDate(settings.endDate)].map(toCsvValue).join(','));
       lines.push(['Spread Width', settings.spreadWidth].map(toCsvValue).join(','));
@@ -559,11 +610,11 @@
       lines.push(['Spread vs Hold', result.differenceVsHold].map(toCsvValue).join(','));
       lines.push(['Average P/L', result.averagePL].map(toCsvValue).join(','));
       lines.push([]);
-      lines.push(['Entry Date', 'Entry Spot', 'Center Strike', 'Lower Strike', 'Upper Strike', 'Debit', 'Expiration Date', 'Expiration Spot', 'Spread Value', 'Trade P/L', 'Status'].map(toCsvValue).join(','));
+      lines.push(['Entry Date', 'Entry Open', 'Center Strike', 'Lower Strike', 'Upper Strike', 'Debit', 'Expiration Date', 'Exit Close', 'Spread Value', 'Trade P/L', 'Status'].map(toCsvValue).join(','));
       result.trades.forEach((trade) => {
         lines.push([
           formatDate(trade.entryDate),
-          trade.entryClose,
+          trade.entryOpen,
           trade.centerStrike,
           trade.lowerStrike,
           trade.upperStrike,
