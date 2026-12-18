@@ -294,7 +294,10 @@
               <tr>
                 <th class="px-4 py-3">Leg</th>
                 <th class="px-4 py-3">Period</th>
-                <th class="px-4 py-3">Prices</th>
+                <th class="px-4 py-3">
+                  Prices
+                  <div class="mt-1 text-[10px] font-medium normal-case tracking-normal text-slate-400">Entry → exit</div>
+                </th>
                 <th class="px-4 py-3">Strike</th>
                 <th class="px-4 py-3">Premium</th>
                 <th class="px-4 py-3">Status</th>
@@ -1055,11 +1058,10 @@
             </td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">
               ${formatMoney(trade.entryPrice)} → ${formatMoney(trade.expirationClose)}
-              <div class="mt-1 font-sans text-xs text-slate-400">Entry → exit</div>
             </td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.premiumCollected)}</td>
-            <td class="whitespace-nowrap px-4 py-3"><span class="status-pill ${statusClass}">${trade.status}</span></td>
+            <td class="whitespace-nowrap px-4 py-3"><span class="status-pill text-xs ${statusClass}">${trade.status}</span></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${stockValueClass}">
               ${formatSignedMoney(trade.stockValuePL)}
               <div class="mt-1 font-sans text-[11px] font-normal text-slate-500">(${stockCostBasisLabel})</div>
