@@ -160,7 +160,7 @@
           <div class="mt-4 max-w-3xl">
             <h1 class="font-display text-4xl font-bold tracking-tight text-ink sm:text-5xl">Alternate between cash-secured puts and covered calls.</h1>
             <p class="mt-4 max-w-2xl text-base leading-7 text-slate-600 sm:text-lg">
-              Enter a ticker, choose an expiration cadence and entry timing, then model a wheel strategy exited at the selected Friday close. It starts by selling a cash-secured put with your chosen ITM percentage; when shares are assigned, the model switches to covered calls using your chosen OTM percentage until the shares are called away, then returns to the put leg. Total wheel P/L is compared with simply holding 100 shares over the same dates.
+              Enter a ticker, choose an expiration cadence and entry timing, then model a wheel strategy exited at the selected Friday close. It starts by selling an out-of-the-money cash-secured put; when shares are assigned, the model switches to covered calls using your chosen OTM percentage until the shares are called away, then returns to the put leg. Total wheel P/L is compared with simply holding 100 shares over the same dates.
             </p>
           </div>
 
@@ -216,9 +216,9 @@
                 <input id="endDateInput" name="endDate" type="date" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-medium shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
               </label>
               <label class="block">
-                <span class="mb-2 block text-sm font-semibold text-slate-700">Cash-Secured Put ITM Percentage</span>
+                <span class="mb-2 block text-sm font-semibold text-slate-700">Cash-Secured Put OTM Percentage</span>
                 <div class="relative">
-                  <input id="putItmInput" name="putItm" type="number" min="0" step="0.1" value="3" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 pr-10 text-base font-semibold shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
+                  <input id="putOtmInput" name="putOtm" type="number" min="0" step="0.1" value="3" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 pr-10 text-base font-semibold shadow-sm outline-none transition focus:border-teal-500 focus:ring-4 focus:ring-teal-100">
                   <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">%</span>
                 </div>
               </label>
@@ -330,7 +330,7 @@
       endDate: document.getElementById('endDateInput'),
       expirationPreset: document.getElementById('expirationPresetInput'),
       entryTiming: document.getElementById('entryTimingInput'),
-      putItm: document.getElementById('putItmInput'),
+      putOtm: document.getElementById('putOtmInput'),
       callOtm: document.getElementById('callOtmInput'),
       iv: document.getElementById('ivInput'),
       rate: document.getElementById('rateInput'),
@@ -599,8 +599,8 @@
       if (!['mondayOpen', 'fridayClose'].includes(settings.entryTiming)) {
         throw new Error('Choose a valid entry timing.');
       }
-      if (!Number.isFinite(settings.putItmPercent) || settings.putItmPercent < 0) {
-        throw new Error('Put ITM percentage must be zero or greater.');
+      if (!Number.isFinite(settings.putOtmPercent) || settings.putOtmPercent < 0) {
+        throw new Error('Put OTM percentage must be zero or greater.');
       }
       if (!Number.isFinite(settings.callOtmPercent) || settings.callOtmPercent < 0) {
         throw new Error('Call OTM percentage must be zero or greater.');
@@ -634,7 +634,7 @@
         endDate: parseDateInput(els.endDate.value),
         expirationPreset: els.expirationPreset.value,
         entryTiming: els.entryTiming.value,
-        putItmPercent: Number.parseFloat(els.putItm.value),
+        putOtmPercent: Number.parseFloat(els.putOtm.value),
         callOtmPercent: Number.parseFloat(els.callOtm.value),
         iv: parseRequiredPercentInput(els.iv.value),
         riskFreeRate: Number.parseFloat(els.rate.value) / 100
@@ -648,7 +648,7 @@
         endDate: formatDate(settings.endDate),
         expirationPreset: settings.expirationPreset,
         entryTiming: settings.entryTiming,
-        putItmPercent: settings.putItmPercent,
+        putOtmPercent: settings.putOtmPercent,
         callOtmPercent: settings.callOtmPercent,
         iv: settings.iv === null ? '' : roundTo(settings.iv * 100, 2),
         riskFreeRate: roundTo(settings.riskFreeRate * 100, 2)
@@ -677,8 +677,9 @@
         if (saved.entryTiming === 'mondayOpen' || saved.entryTiming === 'fridayClose') {
           els.entryTiming.value = saved.entryTiming;
         }
-        if (saved.putItmPercent !== undefined) {
-          els.putItm.value = saved.putItmPercent;
+        const savedPutOtmPercent = saved.putOtmPercent !== undefined ? saved.putOtmPercent : saved.putItmPercent;
+        if (savedPutOtmPercent !== undefined) {
+          els.putOtm.value = savedPutOtmPercent;
         }
         if (saved.callOtmPercent !== undefined) {
           els.callOtm.value = saved.callOtmPercent;
@@ -736,7 +737,7 @@
       const firstEntryPrice = firstEntryIndex === -1
         ? firstClose
         : settings.entryTiming === 'fridayClose' ? prices[firstEntryIndex].close : prices[firstEntryIndex].open;
-      const firstPutStrike = getOptionStrike(firstEntryPrice * (1 + settings.putItmPercent / 100), 'up');
+      const firstPutStrike = getOptionStrike(firstEntryPrice * (1 - settings.putOtmPercent / 100), 'down');
       const initialCapital = roundTo(firstPutStrike * CONTRACT_SIZE, 2);
       let index = 0;
       let mode = 'put';
@@ -767,9 +768,9 @@
         const calendarDaysToExpiry = Math.max(1, Math.round((startOfUtcDay(targetExpirationDate).getTime() - startOfUtcDay(entry.date).getTime()) / (24 * 60 * 60 * 1000)));
         const isPut = mode === 'put';
         const rawTarget = isPut
-          ? entryPrice * (1 + settings.putItmPercent / 100)
+          ? entryPrice * (1 - settings.putOtmPercent / 100)
           : entryPrice * (1 + settings.callOtmPercent / 100);
-        const strike = getOptionStrike(rawTarget, 'up');
+        const strike = getOptionStrike(rawTarget, isPut ? 'down' : 'up');
         const premiumPerShare = isPut
           ? blackScholesPutPrice(entryPrice, strike, calendarDaysToExpiry, settings.iv, settings.riskFreeRate)
           : blackScholesCallPrice(entryPrice, strike, calendarDaysToExpiry, settings.iv, settings.riskFreeRate);
@@ -814,8 +815,8 @@
           expirationClose: expiry.close,
           strike,
           calendarDaysToExpiry,
-          moneynessPercent: isPut ? settings.putItmPercent : settings.callOtmPercent,
-          moneynessLabel: isPut ? 'ITM Put' : 'OTM Call',
+          moneynessPercent: isPut ? settings.putOtmPercent : settings.callOtmPercent,
+          moneynessLabel: isPut ? 'OTM Put' : 'OTM Call',
           premiumCollected,
           status,
           tradeProfit,
@@ -904,7 +905,7 @@
           title: 'Wheel recipe',
           lines: [
             getPresetLabel(settings.expirationPreset),
-            `${formatPercent(settings.putItmPercent)} ITM cash-secured put`,
+            `${formatPercent(settings.putOtmPercent)} OTM cash-secured put`,
             `${formatPercent(settings.callOtmPercent)} OTM covered call`
           ]
         },
@@ -1057,7 +1058,7 @@
       lines.push(['End Date', formatDate(settings.endDate)].map(toCsvValue).join(','));
       lines.push(['Expiration Preset', getPresetLabel(settings.expirationPreset)].map(toCsvValue).join(','));
       lines.push(['Entry Timing', settings.entryTiming === 'mondayOpen' ? 'Monday Open' : 'Friday Close'].map(toCsvValue).join(','));
-      lines.push(['Put ITM Percent', settings.putItmPercent].map(toCsvValue).join(','));
+      lines.push(['Put OTM Percent', settings.putOtmPercent].map(toCsvValue).join(','));
       lines.push(['Call OTM Percent', settings.callOtmPercent].map(toCsvValue).join(','));
       lines.push(['IV Percent', roundTo(settings.iv * 100, 2)].map(toCsvValue).join(','));
       lines.push(['Risk Free Rate Percent', roundTo(settings.riskFreeRate * 100, 2)].map(toCsvValue).join(','));

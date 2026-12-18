@@ -289,7 +289,7 @@
             <p class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Trade Ledger</p>
             <h2 class="mt-2 font-display text-2xl font-bold text-ink">Historical call outcomes</h2>
           </div>
-          <p class="max-w-2xl text-sm text-slate-600">Each row shows premium, stock value P/L, and total P/L for one covered-call cycle. If assigned, stock P/L uses the strike as the sale price; otherwise it uses the expiration close. Summary values include stock movement through the final date, which can extend beyond the last completed expiration.</p>
+          <p class="max-w-2xl text-sm text-slate-600">Each row shows premium, stock value P/L, and total P/L for one covered-call cycle. If shares carry over after an OTM expiration, the next cycle includes their price move since that prior close. Assigned shares use the strike as the sale price; otherwise stock P/L is marked at the expiration close. The summary stock P/L also includes any movement after the last completed expiration through the selected end date.</p>
         </div>
 
         <div class="table-wrap mt-6 rounded-2xl border border-slate-200 bg-white/70">
@@ -717,6 +717,7 @@
       let otmCount = 0;
       let cappedUpsideAtExpiration = 0;
       let skippedTailDays = 0;
+      let stockMarkPrice = null;
 
       while (index < prices.length - 1) {
         const entryIndex = findNextEntryIndex(prices, index, settings.entryTiming);
@@ -731,6 +732,7 @@
         }
 
         const entryPrice = settings.entryTiming === 'fridayClose' ? entry.close : entry.open;
+        const stockStartPrice = shares === 0 ? entryPrice : stockMarkPrice;
         if (shares === 0) {
           cash -= entryPrice * CONTRACT_SIZE;
           shares = CONTRACT_SIZE;
@@ -755,13 +757,15 @@
           cappedUpsideAtExpiration += Math.max(expiry.close - strike, 0) * CONTRACT_SIZE;
           cash += strike * CONTRACT_SIZE;
           shares = 0;
+          stockMarkPrice = null;
           assignmentCount += 1;
         } else {
           otmCount += 1;
+          stockMarkPrice = expiry.close;
         }
 
         const stockExitPrice = assigned ? strike : expiry.close;
-        const stockValuePL = roundTo((stockExitPrice - entryPrice) * CONTRACT_SIZE, 2);
+        const stockValuePL = roundTo((stockExitPrice - stockStartPrice) * CONTRACT_SIZE, 2);
         const tradeProfit = premiumEnabled ? roundTo(stockValuePL + premiumCollected, 2) : null;
 
         trades.push({
