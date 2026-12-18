@@ -479,11 +479,20 @@
 
     async function fetchYahooData(endpoint) {
       const response = await fetch(`${YAHOO_WORKER}${endpoint}`);
-      if (!response.ok) {
-        throw new Error(`Worker returned ${response.status}`);
-      }
-
       const json = await response.json();
+      const workerErrorMessage = typeof json.message === 'string'
+        ? json.message
+        : typeof json.error === 'string' ? json.error : '';
+
+      if (response.status === 429 || /\b429\b|rate.?limit/i.test(workerErrorMessage)) {
+        throw new Error('Yahoo Finance rate-limited the crumb request (HTTP 429). Wait a few minutes before retrying; repeated attempts may extend the limit.');
+      }
+      if (!response.ok) {
+        throw new Error(workerErrorMessage || `Worker returned ${response.status}`);
+      }
+      if (json.error && !json.chart && !json.finance) {
+        throw new Error(workerErrorMessage || 'The market-data worker returned an error.');
+      }
       if (json.chart && json.chart.error) {
         throw new Error(json.chart.error.description || 'Yahoo chart request failed');
       }
