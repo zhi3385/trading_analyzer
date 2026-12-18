@@ -3,62 +3,298 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Options Strategy Lab</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <meta name="description" content="Explore stock-history backtests for covered calls, bull call spreads, and the options wheel.">
+  <title>Options Strategy Backtests</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <style>
-    body {
-      margin: 0;
-      min-height: 100vh;
+    :root {
+      color-scheme: light;
       font-family: 'Manrope', sans-serif;
+      color: #172033;
+      background: #f7f8fa;
+      font-synthesis: none;
+      text-rendering: optimizeLegibility;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      min-width: 320px;
+      min-height: 100vh;
+      margin: 0;
       background:
-        radial-gradient(circle at top left, rgba(251, 191, 36, 0.28), transparent 24%),
-        radial-gradient(circle at bottom right, rgba(56, 189, 248, 0.22), transparent 28%),
-        linear-gradient(180deg, #f7f2e8 0%, #eef6ff 100%);
-      color: #111827;
+        radial-gradient(circle at 8% 0%, rgba(226, 232, 240, 0.62), transparent 30rem),
+        #f7f8fa;
+    }
+
+    a {
+      color: inherit;
+    }
+
+    .page {
+      width: min(100% - 2rem, 68rem);
+      margin: 0 auto;
+      padding: 2rem 0 3rem;
+    }
+
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 0.25rem 0 3.75rem;
+    }
+
+    .brand {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      text-decoration: none;
+    }
+
+    .topbar-note {
+      color: #647084;
+      font-size: 0.8rem;
+      font-weight: 600;
+    }
+
+    .intro {
+      max-width: 46rem;
+      padding-bottom: 3.25rem;
+    }
+
+    .eyebrow {
+      margin: 0 0 1rem;
+      color: #647084;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    h1,
+    h2,
+    p {
+      margin-top: 0;
+    }
+
+    h1 {
+      max-width: 43rem;
+      margin-bottom: 1.25rem;
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: clamp(2.5rem, 7vw, 4.5rem);
+      font-weight: 600;
+      letter-spacing: -0.065em;
+      line-height: 1.04;
+    }
+
+    .intro-copy {
+      max-width: 39rem;
+      margin-bottom: 0;
+      color: #5f6b7c;
+      font-size: 1.05rem;
+      line-height: 1.75;
+    }
+
+    .section-heading {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+
+    .section-heading h2 {
+      margin-bottom: 0;
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.25rem;
+      letter-spacing: -0.035em;
+    }
+
+    .section-heading p {
+      margin-bottom: 0;
+      color: #778194;
+      font-size: 0.85rem;
+    }
+
+    .tools {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1rem;
+    }
+
+    .tool-card {
+      display: flex;
+      min-height: 18rem;
+      flex-direction: column;
+      padding: 1.5rem;
+      border: 1px solid #e3e7ed;
+      border-radius: 1rem;
+      background: rgba(255, 255, 255, 0.88);
+      text-decoration: none;
+      transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
+    }
+
+    .tool-card:hover {
+      transform: translateY(-3px);
+      border-color: #cbd3df;
+      box-shadow: 0 16px 35px rgba(23, 32, 51, 0.07);
+    }
+
+    .tool-card:focus-visible {
+      outline: 3px solid #5b7cba;
+      outline-offset: 3px;
+    }
+
+    .tool-number {
+      margin-bottom: 2.5rem;
+      color: #8993a3;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+    }
+
+    .tool-card h3 {
+      margin: 0 0 0.65rem;
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.35rem;
+      font-weight: 600;
+      letter-spacing: -0.04em;
+    }
+
+    .tool-card p {
+      margin-bottom: 1.75rem;
+      color: #647084;
+      font-size: 0.9rem;
+      line-height: 1.65;
+    }
+
+    .tool-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      margin-top: auto;
+      color: #28374e;
+      font-size: 0.85rem;
+      font-weight: 700;
+    }
+
+    .tool-link span {
+      transition: transform 160ms ease;
+    }
+
+    .tool-card:hover .tool-link span {
+      transform: translateX(3px);
+    }
+
+    .footnote {
+      margin: 2rem 0 0;
+      padding-top: 1.25rem;
+      border-top: 1px solid #e2e6ec;
+      color: #778194;
+      font-size: 0.8rem;
+      line-height: 1.6;
+    }
+
+    @media (max-width: 760px) {
+      .page {
+        padding-top: 1.5rem;
+      }
+
+      .topbar {
+        padding-bottom: 3rem;
+      }
+
+      .tools {
+        grid-template-columns: 1fr;
+      }
+
+      .tool-card {
+        min-height: auto;
+      }
+
+      .tool-number {
+        margin-bottom: 1.75rem;
+      }
+    }
+
+    @media (max-width: 460px) {
+      .topbar-note {
+        max-width: 8rem;
+        text-align: right;
+      }
+
+      .section-heading {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 0.35rem;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+      }
     }
   </style>
 </head>
 <body>
-  <main class="mx-auto flex min-h-screen max-w-6xl items-center px-4 py-10 sm:px-6 lg:px-8">
-    <section class="w-full overflow-hidden rounded-[2rem] border border-white/60 bg-white/75 shadow-[0_30px_80px_rgba(15,23,42,0.12)] backdrop-blur">
-      <div class="grid gap-0 lg:grid-cols-[1.05fr_0.95fr]">
-        <div class="px-6 py-10 sm:px-10 lg:px-12 lg:py-14">
-          <p class="font-mono text-xs uppercase tracking-[0.3em] text-slate-500">Strategy Hub</p>
-          <h1 class="mt-4 font-['Space_Grotesk'] text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">Option strategy backtests without a full options database.</h1>
-          <p class="mt-5 max-w-2xl text-base leading-7 text-slate-600 sm:text-lg">
-            Use the covered-call page to study premium income versus capped upside, or open the bull call spread page to test a symmetric ITM/OTM spread approximation that uses stock history and third-Friday expirations.
-          </p>
-          <div class="mt-8 flex flex-wrap gap-3 text-sm text-slate-600">
-            <span class="rounded-full bg-slate-100 px-4 py-2 font-semibold">Historical stock data</span>
-            <span class="rounded-full bg-slate-100 px-4 py-2 font-semibold">Third-Friday schedules</span>
-            <span class="rounded-full bg-slate-100 px-4 py-2 font-semibold">Single-page tools</span>
-          </div>
-        </div>
-        <div class="grid gap-5 bg-slate-900 px-6 py-10 text-white sm:px-10 lg:px-12 lg:py-14">
-          <a href="./covered_call.html" class="group rounded-[1.5rem] border border-white/10 bg-white/5 p-6 transition hover:border-amber-300/50 hover:bg-white/10">
-            <div class="text-xs font-semibold uppercase tracking-[0.24em] text-amber-200">Page 1</div>
-            <h2 class="mt-3 font-['Space_Grotesk'] text-2xl font-bold">Covered Call Analyzer</h2>
-            <p class="mt-3 text-sm leading-6 text-slate-300">Backtest serial covered calls with bi-weekly, six-week, monthly, or two-month expirations and compare against buy-and-hold.</p>
-            <div class="mt-5 text-sm font-bold text-amber-200 transition group-hover:translate-x-1">Open page</div>
-          </a>
-          <a href="./spread_call.html" class="group rounded-[1.5rem] border border-white/10 bg-white/5 p-6 transition hover:border-sky-300/50 hover:bg-white/10">
-            <div class="text-xs font-semibold uppercase tracking-[0.24em] text-sky-200">Page 2</div>
-            <h2 class="mt-3 font-['Space_Grotesk'] text-2xl font-bold">Bull Call Spread Test</h2>
-            <p class="mt-3 text-sm leading-6 text-slate-300">Test a symmetric ITM/OTM vertical call spread using third-Friday expirations and a stock-only payoff approximation.</p>
-            <div class="mt-5 text-sm font-bold text-sky-200 transition group-hover:translate-x-1">Open page</div>
-          </a>
-          <a href="./wheel_strategy.html" class="group rounded-[1.5rem] border border-white/10 bg-white/5 p-6 transition hover:border-emerald-300/50 hover:bg-white/10">
-            <div class="text-xs font-semibold uppercase tracking-[0.24em] text-emerald-200">Page 3</div>
-            <h2 class="mt-3 font-['Space_Grotesk'] text-2xl font-bold">Wheel Strategy Analyzer</h2>
-            <p class="mt-3 text-sm leading-6 text-slate-300">Model a wheel that alternates between ITM cash-secured puts and OTM covered calls, then compare total P/L with holding 100 shares.</p>
-            <div class="mt-5 text-sm font-bold text-emerald-200 transition group-hover:translate-x-1">Open page</div>
-          </a>
-        </div>
+  <main class="page">
+    <header class="topbar">
+      <a class="brand" href="./index.html">Options Strategy Backtests</a>
+      <span class="topbar-note">Three tools. One place to start.</span>
+    </header>
+
+    <section class="intro" aria-labelledby="page-title">
+      <p class="eyebrow">Strategy tools</p>
+      <h1 id="page-title">Explore the strategies behind the numbers.</h1>
+      <p class="intro-copy">
+        Choose a backtest to model covered calls, bull call spreads, or the wheel using historical stock prices.
+        Premium estimates are modeled; these tools do not use historical option-chain quotes.
+      </p>
+    </section>
+
+    <section aria-labelledby="tools-title">
+      <div class="section-heading">
+        <h2 id="tools-title">Choose an analyzer</h2>
+        <p>Open a tool to set your dates, cadence, and strategy inputs.</p>
+      </div>
+
+      <div class="tools">
+        <a class="tool-card" href="./covered_call.html">
+          <span class="tool-number">01 / COVERED CALL</span>
+          <h3>Covered Call Analyzer</h3>
+          <p>Estimate call premiums, model assignment and capped upside, and compare the results with holding shares.</p>
+          <span class="tool-link">Open analyzer <span aria-hidden="true">&rarr;</span></span>
+        </a>
+
+        <a class="tool-card" href="./spread_call.html">
+          <span class="tool-number">02 / BULL CALL SPREAD</span>
+          <h3>Bull Call Spread Backtest</h3>
+          <p>Model a symmetric call spread with selectable entry timing and Friday-based expiration cadences.</p>
+          <span class="tool-link">Open backtest <span aria-hidden="true">&rarr;</span></span>
+        </a>
+
+        <a class="tool-card" href="./wheel_strategy.html">
+          <span class="tool-number">03 / WHEEL</span>
+          <h3>Wheel Strategy Analyzer</h3>
+          <p>Track put and covered-call cycles as assignment changes the strategy, then compare with holding shares.</p>
+          <span class="tool-link">Open analyzer <span aria-hidden="true">&rarr;</span></span>
+        </a>
       </div>
     </section>
+
+    <p class="footnote">
+      Backtests are simplified models based on historical stock data. Results are illustrative and are not predictions of future performance.
+    </p>
   </main>
 </body>
 </html>
