@@ -286,7 +286,7 @@
             <p class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Wheel Ledger</p>
             <h2 class="mt-2 font-display text-2xl font-bold text-ink">Historical wheel outcomes</h2>
           </div>
-          <p class="max-w-2xl text-sm text-slate-600">Each row represents one full option cycle from the selected entry timing to the selected Friday close. The strategy starts with enough cash to secure the first modeled put strike, then records wheel P/L versus a benchmark that buys and holds 100 shares from the first available date.</p>
+          <p class="max-w-2xl text-sm text-slate-600">Each row represents one full option cycle from entry to the selected Friday close. Cycle and running P/L are measured at each expiration; the summary cards show results through the final date. The buy-and-hold benchmark owns 100 shares from the first available close.</p>
         </div>
 
         <div class="table-wrap mt-6 rounded-2xl border border-slate-200 bg-white/70">
@@ -296,15 +296,14 @@
                 <th class="px-4 py-3">Leg</th>
                 <th class="px-4 py-3">Entry</th>
                 <th class="px-4 py-3">Entry Price</th>
+                <th class="px-4 py-3">Strike</th>
+                <th class="px-4 py-3">Premium</th>
                 <th class="px-4 py-3">Expiry</th>
                 <th class="px-4 py-3">Exit Close</th>
-                <th class="px-4 py-3">Strike</th>
-                <th class="px-4 py-3">Moneyness</th>
-                <th class="px-4 py-3">Premium</th>
                 <th class="px-4 py-3">Status</th>
-                <th class="px-4 py-3">Trade P/L</th>
-                <th class="px-4 py-3">Cum. Wheel</th>
-                <th class="px-4 py-3">Cum. Hold</th>
+                <th class="px-4 py-3">Cycle P/L</th>
+                <th class="px-4 py-3">Cumulative Wheel P/L</th>
+                <th class="px-4 py-3">Buy &amp; Hold P/L at Expiry</th>
               </tr>
             </thead>
             <tbody id="tradeTableBody" class="divide-y divide-slate-100 bg-white/80"></tbody>
@@ -856,33 +855,31 @@
     }
 
     function renderSummary(result, settings, meta) {
-      const shareCycles = result.callAssignedCount + result.callExpiredCount;
-      const putCycles = result.putAssignedCount + result.putExpiredCount;
       const cards = [
-        {
-          label: 'Completed Cycles',
-          value: String(result.trades.length),
-          note: `${result.totalTradingDays} daily sessions analyzed`
-        },
-        {
-          label: 'Put Cycles',
-          value: String(putCycles),
-          note: `${result.putAssignedCount} assigned, ${result.putExpiredCount} expired OTM`
-        },
-        {
-          label: 'Call Cycles',
-          value: String(shareCycles),
-          note: `${result.callAssignedCount} assigned, ${result.callExpiredCount} expired OTM`
-        },
         {
           label: 'Wheel P/L',
           value: formatSignedMoney(result.totalWheelPL),
-          note: `Premium collected ${formatMoney(result.totalPremium)}`
+          note: 'Net strategy P/L through the final date'
         },
         {
-          label: 'Wheel vs Hold',
+          label: 'Buy & Hold P/L',
+          value: formatSignedMoney(result.totalHoldPL),
+          note: '100 shares held over the same date range'
+        },
+        {
+          label: 'Difference vs Hold',
           value: formatSignedMoney(result.differenceVsHold),
-          note: `${formatMoney(result.totalWheelPL)} vs ${formatMoney(result.totalHoldPL)}`
+          note: 'Wheel P/L minus buy-and-hold P/L'
+        },
+        {
+          label: 'Premium Collected',
+          value: formatMoney(result.totalPremium),
+          note: 'Estimated option premium across cycles'
+        },
+        {
+          label: 'Initial Capital',
+          value: formatMoney(result.initialCapital),
+          note: 'Cash reserved for the first put'
         }
       ];
 
@@ -899,6 +896,7 @@
         <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}</div>
         <div>Entry uses ${settings.entryTiming === 'mondayOpen' ? 'Monday open' : 'Friday close'}; exit uses the selected Friday close.</div>
         <div>Start ${formatMoney(result.startPrice)} | End ${formatMoney(result.endPrice)}</div>
+        <div>${result.trades.length} completed cycles</div>
       `;
 
       const detailCards = [
@@ -919,11 +917,10 @@
           ]
         },
         {
-          title: 'Capital and benchmark',
+          title: 'Benchmark',
           lines: [
-            `Initial secured cash: ${formatMoney(result.initialCapital)}`,
             `First modeled put strike: ${formatMoney(result.firstPutStrike)}`,
-            `Hold benchmark: ${formatMoney(result.totalHoldPL)} on 100 shares`
+            'Hold benchmark: 100 shares from first available close'
           ]
         },
         {
@@ -973,7 +970,7 @@
           <div>
             <div class="mb-2 flex items-center justify-between text-sm font-semibold text-slate-700">
               <span>${segment.label}</span>
-              <span>${segment.count} trades · ${formatPercent(width)}</span>
+              <span>${segment.count} cycles · ${formatPercent(width)}</span>
             </div>
             <div class="h-4 overflow-hidden rounded-full bg-slate-100">
               <div class="h-full rounded-full" style="width: ${width}%; min-width: ${segment.count > 0 ? '0.75rem' : '0'}; background: ${segment.className};"></div>
@@ -997,7 +994,7 @@
       if (!result.trades.length) {
         els.tradeTableBody.innerHTML = `
           <tr>
-            <td colspan="12" class="px-4 py-10 text-center text-sm text-slate-500">No full wheel cycles fit inside the selected date range. Increase the range or choose a shorter expiration cadence.</td>
+            <td colspan="11" class="px-4 py-10 text-center text-sm text-slate-500">No full wheel cycles fit inside the selected date range. Increase the range or choose a shorter expiration cadence.</td>
           </tr>
         `;
         return;
@@ -1017,11 +1014,10 @@
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${trade.leg}</td>
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.entryDate)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.entryPrice)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.premiumCollected)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.expirationDate)}<div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days</div></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.expirationClose)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}</td>
-            <td class="whitespace-nowrap px-4 py-3 text-slate-700">${trade.moneynessLabel}<div class="mt-1 font-mono text-xs text-slate-400">${formatPercent(trade.moneynessPercent)}</div></td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.premiumCollected)}</td>
             <td class="whitespace-nowrap px-4 py-3"><span class="status-pill ${statusClass}">${trade.status}</span></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${tradeProfitClass}">${formatSignedMoney(trade.tradeProfit)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${cumulativeClass}">${formatSignedMoney(trade.cumulativeStrategyPL)}</td>
@@ -1067,24 +1063,22 @@
       lines.push(['Risk Free Rate Percent', roundTo(settings.riskFreeRate * 100, 2)].map(toCsvValue).join(','));
       lines.push(['Initial Capital', result.initialCapital].map(toCsvValue).join(','));
       lines.push(['Total Premium', result.totalPremium].map(toCsvValue).join(','));
-      lines.push(['Wheel PL', result.totalWheelPL].map(toCsvValue).join(','));
-      lines.push(['Hold PL', result.totalHoldPL].map(toCsvValue).join(','));
+      lines.push(['Wheel P/L', result.totalWheelPL].map(toCsvValue).join(','));
+      lines.push(['Buy & Hold P/L', result.totalHoldPL].map(toCsvValue).join(','));
       lines.push(['Difference vs Hold', result.differenceVsHold].map(toCsvValue).join(','));
       lines.push([]);
       lines.push([
         'Leg',
         'Entry Date',
         'Entry Price',
+        'Strike',
+        'Premium Collected',
         'Expiration Date',
         'Exit Close',
-        'Strike',
-        'Moneyness Label',
-        'Moneyness Percent',
-        'Premium Collected',
         'Status',
-        'Trade PL',
-        'Cumulative Wheel PL',
-        'Cumulative Hold PL'
+        'Cycle P/L',
+        'Cumulative Wheel P/L',
+        'Buy & Hold P/L at Expiry'
       ].map(toCsvValue).join(','));
 
       result.trades.forEach((trade) => {
@@ -1092,12 +1086,10 @@
           trade.leg,
           formatDate(trade.entryDate),
           trade.entryPrice,
+          trade.strike,
+          trade.premiumCollected,
           formatDate(trade.expirationDate),
           trade.expirationClose,
-          trade.strike,
-          trade.moneynessLabel,
-          trade.moneynessPercent,
-          trade.premiumCollected,
           trade.status,
           trade.tradeProfit,
           trade.cumulativeStrategyPL,
