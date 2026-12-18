@@ -1058,7 +1058,7 @@
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.entryDate)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.entryPrice)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.expirationDate)}${trade.endsAtRangeEnd ? '<div class="mt-1 font-mono text-xs font-normal text-slate-400">end date</div>' : ''}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.expirationDate)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.expirationClose)}</td>
             <td class="whitespace-nowrap px-4 py-3"><span class="status-pill ${statusClass}">${trade.status}</span></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${trade.premiumCollected === null ? 'Not modeled' : formatMoney(trade.premiumCollected)}</td>

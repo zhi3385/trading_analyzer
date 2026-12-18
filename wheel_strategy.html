@@ -1173,7 +1173,7 @@
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${trade.leg}</td>
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">
               ${formatDate(trade.entryDate)} → ${formatDate(trade.expirationDate)}
-              <div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days${trade.endsAtRangeEnd ? ' · exits at end date' : ''}</div>
+              <div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days</div>
             </td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">
               ${formatMoney(trade.entryPrice)} → ${formatMoney(trade.expirationClose)}
