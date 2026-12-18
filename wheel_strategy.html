@@ -1041,21 +1041,20 @@
         if (trade.status === 'Call Expired OTM') statusClass = 'bg-emerald-100 text-emerald-800';
         const tradeProfitClass = trade.tradeProfit >= 0 ? 'text-green-700' : 'text-red-700';
         const stockValueClass = trade.stockValuePL >= 0 ? 'text-green-700' : 'text-red-700';
-        const stockCostBasisLabel = trade.leg === 'Cash-Secured Put'
+        const stockBasisLine = trade.leg === 'Cash-Secured Put'
           ? trade.status === 'Put Assigned'
-            ? `Assignment ${formatMoney(trade.stockCostBasis)} → mark ${formatMoney(trade.stockExitPrice)}`
+            ? `Assignment ${formatMoney(trade.stockCostBasis)}`
             : 'No stock position'
-          : trade.status === 'Call Assigned'
-            ? `${trade.stockCostBasisType || 'Prior close'} ${formatMoney(trade.stockCostBasis)} → sale ${formatMoney(trade.stockExitPrice)}`
-            : `${trade.stockCostBasisType || 'Prior close'} ${formatMoney(trade.stockCostBasis)} → mark ${formatMoney(trade.stockExitPrice)}`;
+          : `${trade.stockCostBasisType || 'Prior close'} ${formatMoney(trade.stockCostBasis)}`;
+        const stockExitLine = trade.leg === 'Cash-Secured Put'
+          ? trade.status === 'Put Assigned' ? `Mark ${formatMoney(trade.stockExitPrice)}` : ''
+          : `${trade.status === 'Call Assigned' ? 'Sale' : 'Mark'} ${formatMoney(trade.stockExitPrice)}`;
 
         return `
           <tr class="hover:bg-teal-50/40">
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${trade.leg}</td>
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">
-              <div>${formatDate(trade.entryDate)}</div>
-              <div class="my-0.5 font-sans text-[10px] font-medium italic tracking-wide text-teal-600">to</div>
-              <div>${formatDate(trade.expirationDate)}</div>
+              ${formatDate(trade.entryDate)} → ${formatDate(trade.expirationDate)}
               <div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days</div>
             </td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">
@@ -1066,7 +1065,8 @@
             <td class="whitespace-nowrap px-4 py-3"><span class="status-pill text-xs ${statusClass}">${trade.status}</span></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${stockValueClass}">
               ${formatSignedMoney(trade.stockValuePL)}
-              <div class="mt-1 font-sans text-[11px] font-normal text-slate-500">(${stockCostBasisLabel})</div>
+              <div class="mt-1 font-sans text-[11px] font-normal text-slate-500">${stockBasisLine}</div>
+              ${stockExitLine ? `<div class="font-sans text-[11px] font-normal text-slate-500">→ ${stockExitLine}</div>` : ''}
             </td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${tradeProfitClass}">${formatSignedMoney(trade.tradeProfit)}</td>
           </tr>
