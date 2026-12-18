@@ -300,9 +300,8 @@
                 <th class="px-4 py-3">Expiry</th>
                 <th class="px-4 py-3">Exit Close</th>
                 <th class="px-4 py-3">Status</th>
-                <th class="px-4 py-3">Cycle P/L</th>
-                <th class="px-4 py-3">Cumulative Wheel P/L</th>
-                <th class="px-4 py-3">Buy &amp; Hold P/L at Expiry</th>
+                <th class="px-4 py-3">Stock Value P/L</th>
+                <th class="px-4 py-3">Total P/L</th>
               </tr>
             </thead>
             <tbody id="tradeTableBody" class="divide-y divide-slate-100 bg-white/80"></tbody>
@@ -757,6 +756,8 @@
       let callAssignedCount = 0;
       let callExpiredCount = 0;
       let skippedTailDays = 0;
+      let stockCostBasis = null;
+      let stockMovePL = 0;
 
       while (index < prices.length - 1) {
         const entryIndex = findNextEntryIndex(prices, index, settings.entryTiming);
@@ -771,7 +772,6 @@
         }
 
         const entryPrice = settings.entryTiming === 'fridayClose' ? entry.close : entry.open;
-        const startValue = cash + shares * entryPrice;
         const expiry = prices[expiryIndex];
         const calendarDaysToExpiry = Math.max(1, Math.round((startOfUtcDay(targetExpirationDate).getTime() - startOfUtcDay(entry.date).getTime()) / (24 * 60 * 60 * 1000)));
         const isPut = mode === 'put';
@@ -787,32 +787,48 @@
         totalPremium += premiumCollected;
 
         let assigned;
+        let stockValuePL = 0;
+        let stockExitPrice = null;
+        let stockCostBasisType = null;
+        let stockCostBasisForTrade = null;
         if (isPut) {
           assigned = expiry.close < strike;
           if (assigned) {
             cash -= strike * CONTRACT_SIZE;
             shares = CONTRACT_SIZE;
+            stockValuePL = roundTo((expiry.close - strike) * CONTRACT_SIZE, 2);
+            stockExitPrice = expiry.close;
+            stockCostBasis = expiry.close;
+            stockCostBasisType = 'Assignment';
+            stockCostBasisForTrade = strike;
             mode = 'call';
             putAssignedCount += 1;
           } else {
             putExpiredCount += 1;
           }
         } else {
+          stockCostBasisForTrade = stockCostBasis;
           assigned = expiry.close > strike;
           if (assigned) {
+            stockValuePL = roundTo((strike - stockCostBasis) * CONTRACT_SIZE, 2);
+            stockExitPrice = strike;
+            stockCostBasisType = 'Prior close';
             cash += strike * CONTRACT_SIZE;
             shares = 0;
+            stockCostBasis = null;
             mode = 'put';
             callAssignedCount += 1;
           } else {
+            stockValuePL = roundTo((expiry.close - stockCostBasis) * CONTRACT_SIZE, 2);
+            stockExitPrice = expiry.close;
+            stockCostBasisType = 'Prior close';
+            stockCostBasis = expiry.close;
             callExpiredCount += 1;
           }
         }
 
-        const portfolioValue = cash + shares * expiry.close;
-        const tradeProfit = roundTo(portfolioValue - startValue, 2);
-        const cumulativeStrategyPL = roundTo(portfolioValue - initialCapital, 2);
-        const cumulativeHoldPL = roundTo((expiry.close - firstEntryPrice) * CONTRACT_SIZE, 2);
+        stockMovePL += stockValuePL;
+        const tradeProfit = roundTo(stockValuePL + premiumCollected, 2);
         const status = classifyLeg(isPut ? 'put' : 'call', assigned);
 
         trades.push({
@@ -827,9 +843,11 @@
           moneynessLabel: isPut ? 'OTM Put' : 'OTM Call',
           premiumCollected,
           status,
+          stockValuePL,
+          stockCostBasis: stockCostBasisForTrade,
+          stockCostBasisType,
+          stockExitPrice,
           tradeProfit,
-          cumulativeStrategyPL,
-          cumulativeHoldPL,
           sharesAfterExpiry: shares,
           cashAfterExpiry: roundTo(cash, 2)
         });
@@ -840,10 +858,15 @@
       const finalPortfolioValue = roundTo(cash + shares * finalPrice, 2);
       const holdFinalPL = roundTo((finalPrice - firstEntryPrice) * CONTRACT_SIZE, 2);
       const totalWheelPL = roundTo(finalPortfolioValue - initialCapital, 2);
+      const finalStockMarkPL = shares > 0 && stockCostBasis !== null
+        ? roundTo((finalPrice - stockCostBasis) * CONTRACT_SIZE, 2)
+        : 0;
+      const totalStockValuePL = roundTo(stockMovePL + finalStockMarkPL, 2);
 
       return {
         trades,
         totalPremium: roundTo(totalPremium, 2),
+        totalStockValuePL,
         totalWheelPL,
         totalHoldPL: holdFinalPL,
         differenceVsHold: roundTo(totalWheelPL - holdFinalPL, 2),
@@ -886,9 +909,9 @@
           note: 'Estimated option premium across cycles'
         },
         {
-          label: 'Initial Capital',
-          value: formatMoney(result.initialCapital),
-          note: 'Cash reserved for the first put'
+          label: 'Stock Value P/L',
+          value: formatSignedMoney(result.totalStockValuePL),
+          note: 'Realized assignments and marked stock movement'
         }
       ];
 
@@ -1003,7 +1026,7 @@
       if (!result.trades.length) {
         els.tradeTableBody.innerHTML = `
           <tr>
-            <td colspan="11" class="px-4 py-10 text-center text-sm text-slate-500">No full wheel cycles fit inside the selected date range. Increase the range or choose a shorter expiration cadence.</td>
+            <td colspan="10" class="px-4 py-10 text-center text-sm text-slate-500">No full wheel cycles fit inside the selected date range. Increase the range or choose a shorter expiration cadence.</td>
           </tr>
         `;
         return;
@@ -1016,7 +1039,14 @@
         if (trade.status === 'Call Assigned') statusClass = 'bg-rose-100 text-rose-800';
         if (trade.status === 'Call Expired OTM') statusClass = 'bg-emerald-100 text-emerald-800';
         const tradeProfitClass = trade.tradeProfit >= 0 ? 'text-green-700' : 'text-red-700';
-        const cumulativeClass = trade.cumulativeStrategyPL >= trade.cumulativeHoldPL ? 'text-green-700' : 'text-red-700';
+        const stockValueClass = trade.stockValuePL >= 0 ? 'text-green-700' : 'text-red-700';
+        const stockCostBasisLabel = trade.leg === 'Cash-Secured Put'
+          ? trade.status === 'Put Assigned'
+            ? `Assignment ${formatMoney(trade.stockCostBasis)} → mark ${formatMoney(trade.stockExitPrice)}`
+            : 'No stock position'
+          : trade.status === 'Call Assigned'
+            ? `${trade.stockCostBasisType || 'Prior close'} ${formatMoney(trade.stockCostBasis)} → sale ${formatMoney(trade.stockExitPrice)}`
+            : `${trade.stockCostBasisType || 'Prior close'} ${formatMoney(trade.stockCostBasis)} → mark ${formatMoney(trade.stockExitPrice)}`;
 
         return `
           <tr class="hover:bg-teal-50/40">
@@ -1028,9 +1058,11 @@
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.expirationDate)}<div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days</div></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.expirationClose)}</td>
             <td class="whitespace-nowrap px-4 py-3"><span class="status-pill ${statusClass}">${trade.status}</span></td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${stockValueClass}">
+              ${formatSignedMoney(trade.stockValuePL)}
+              <div class="mt-1 font-sans text-[11px] font-normal text-slate-500">(${stockCostBasisLabel})</div>
+            </td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${tradeProfitClass}">${formatSignedMoney(trade.tradeProfit)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${cumulativeClass}">${formatSignedMoney(trade.cumulativeStrategyPL)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatSignedMoney(trade.cumulativeHoldPL)}</td>
           </tr>
         `;
       }).join('');
@@ -1085,9 +1117,11 @@
         'Expiration Date',
         'Exit Close',
         'Status',
-        'Cycle P/L',
-        'Cumulative Wheel P/L',
-        'Buy & Hold P/L at Expiry'
+        'Stock Value P/L',
+        'Stock Cost Basis',
+        'Stock Cost Basis Type',
+        'Stock Exit Price',
+        'Total P/L'
       ].map(toCsvValue).join(','));
 
       result.trades.forEach((trade) => {
@@ -1100,9 +1134,11 @@
           formatDate(trade.expirationDate),
           trade.expirationClose,
           trade.status,
+          trade.stockValuePL,
+          trade.stockCostBasis,
+          trade.stockCostBasisType,
+          trade.stockExitPrice,
           trade.tradeProfit,
-          trade.cumulativeStrategyPL,
-          trade.cumulativeHoldPL
         ].map(toCsvValue).join(','));
       });
 
