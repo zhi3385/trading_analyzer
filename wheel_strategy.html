@@ -142,6 +142,10 @@
         transform: translateY(0);
       }
     }
+    html {
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
   </style>
 </head>
 <body>
@@ -371,10 +375,6 @@
       return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
     }
 
-    function addUtcMonths(date, months) {
-      return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, date.getUTCDate()));
-    }
-
     function getThirdFriday(year, monthIndex) {
       const firstDay = new Date(Date.UTC(year, monthIndex, 1));
       const firstWeekday = firstDay.getUTCDay();
@@ -386,31 +386,34 @@
       return EXPIRATION_PRESETS[presetKey] ? EXPIRATION_PRESETS[presetKey].label : presetKey;
     }
 
+    const DAY_MS = 24 * 60 * 60 * 1000;
+
+    function firstFridayOnOrAfter(date) {
+      const day = startOfUtcDay(date);
+      return addDays(day, (5 - day.getUTCDay() + 7) % 7);
+    }
+
     function getTargetExpirationDate(entryDate, presetKey, entryTiming) {
       const preset = EXPIRATION_PRESETS[presetKey];
       if (!preset) {
         return null;
       }
-
-      const normalizedEntry = startOfUtcDay(entryDate);
-
+      const entryDay = startOfUtcDay(entryDate);
       if (preset.mode === 'friday-weeks') {
-        if (entryTiming === 'fridayClose') {
-          return addDays(normalizedEntry, preset.weeks * 7);
-        }
-        const firstFriday = addDays(normalizedEntry, (5 - normalizedEntry.getUTCDay() + 7) % 7);
-        return addDays(firstFriday, (preset.weeks - 1) * 7);
+        // A Friday-close entry (or Thursday before a Friday holiday) starts counting next week.
+        const extraWeeks = entryTiming === 'fridayClose' ? preset.weeks : preset.weeks - 1;
+        return addDays(firstFridayOnOrAfter(entryDay), extraWeeks * 7);
       }
-
-      const baseMonthDate = addUtcMonths(normalizedEntry, preset.months - 1);
-      let expiration = getThirdFriday(baseMonthDate.getUTCFullYear(), baseMonthDate.getUTCMonth());
-
-      if (expiration <= normalizedEntry) {
-        const nextMonthDate = addUtcMonths(normalizedEntry, preset.months);
-        expiration = getThirdFriday(nextMonthDate.getUTCFullYear(), nextMonthDate.getUTCMonth());
+      // First third Friday after the entry, then step whole months. A Friday-close entry counts from
+      // its week's Friday, so a Thursday entry before a Friday holiday does not pick that holiday.
+      // Months are stepped as (year, monthIndex) so day-of-month overflow cannot skip a month.
+      const anchor = entryTiming === 'fridayClose' ? firstFridayOnOrAfter(entryDay) : entryDay;
+      const year = anchor.getUTCFullYear();
+      let month = anchor.getUTCMonth();
+      while (getThirdFriday(year, month).getTime() <= anchor.getTime()) {
+        month += 1;
       }
-
-      return expiration;
+      return getThirdFriday(year, month + preset.months - 1);
     }
 
     function formatDate(dateLike) {
@@ -442,6 +445,13 @@
         return 'N/A';
       }
       return `${Number(value).toFixed(2)}%`;
+    }
+
+    function formatSignedPercent(value) {
+      if (value === null || value === undefined || !Number.isFinite(value)) {
+        return 'N/A';
+      }
+      return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
     }
 
     function formatVolPercent(value, emptyLabel = 'N/A') {
@@ -502,7 +512,7 @@
     }
 
     async function fetchHistoricalPrices(ticker, startDate, endDate) {
-      const start = Math.floor(startDate.getTime() / 1000);
+      const start = Math.floor(addDays(startDate, -7).getTime() / 1000);
       const endExclusive = Math.floor(addDays(endDate, 1).getTime() / 1000);
       const endpoint = `v8/finance/chart/${encodeURIComponent(ticker)}?period1=${start}&period2=${endExclusive}&interval=1d&includePrePost=false&events=div%2Csplits`;
       const json = await fetchYahooData(endpoint);
@@ -530,6 +540,15 @@
         });
       }
 
+      // The request starts a week early so the first in-range day knows whether it opens its week
+      // (for example, a start date on the Tuesday after a Monday holiday).
+      const firstInRange = prices.findIndex((bar) => bar.date.getTime() >= startDate.getTime());
+      if (firstInRange === -1) {
+        throw new Error('No daily data was returned for the selected range.');
+      }
+      const lookbackBar = prices[firstInRange - 1];
+      prices.splice(0, firstInRange);
+      prices[0].previousDate = lookbackBar ? lookbackBar.date : null;
       if (prices.length < 2) {
         throw new Error('Not enough daily data was returned for the selected range.');
       }
@@ -708,6 +727,7 @@
       if (!target) {
         return -1;
       }
+      // Use the target day, or the last trading day before it when the target is a holiday.
       let expirationIndex = -1;
       for (let index = entryIndex + 1; index < prices.length; index += 1) {
         const priceDate = startOfUtcDay(prices[index].date).getTime();
@@ -718,16 +738,51 @@
       return -1;
     }
 
+    function weekStartKey(date) {
+      const day = startOfUtcDay(date);
+      return addDays(day, -((day.getUTCDay() + 6) % 7)).getTime();
+    }
+
+    // Monday-open entries use the first trading day of each week (Tuesday after a Monday holiday).
+    // Friday-close entries use the last trading day of each week (Thursday before a Friday holiday).
+    function isEntryDay(prices, index, entryTiming) {
+      const bar = prices[index];
+      if (entryTiming === 'fridayClose') {
+        if (!Number.isFinite(bar.close)) return false;
+        const next = prices[index + 1];
+        return next ? weekStartKey(next.date) !== weekStartKey(bar.date) : bar.date.getUTCDay() === 5;
+      }
+      if (!Number.isFinite(bar.open)) return false;
+      const previousDate = index > 0 ? prices[index - 1].date : bar.previousDate;
+      return previousDate ? weekStartKey(previousDate) !== weekStartKey(bar.date) : bar.date.getUTCDay() === 1;
+    }
+
     function findNextEntryIndex(prices, startIndex, entryTiming) {
-      const targetWeekday = entryTiming === 'fridayClose' ? 5 : 1;
       for (let index = startIndex; index < prices.length; index += 1) {
-        const price = prices[index];
-        const entryPrice = entryTiming === 'fridayClose' ? price.close : price.open;
-        if (price.date.getUTCDay() === targetWeekday && Number.isFinite(entryPrice)) {
+        if (isEntryDay(prices, index, entryTiming)) {
           return index;
         }
       }
       return -1;
+    }
+
+    function entryPriceOf(bar, entryTiming) {
+      return entryTiming === 'fridayClose' ? bar.close : bar.open;
+    }
+
+    function createAccount(initialCash) {
+      return {
+        cash: initialCash,
+        contributed: initialCash
+      };
+    }
+
+    // Add capital when cash cannot cover a purchase or put collateral, so cash never goes negative.
+    function ensureCash(account, amount) {
+      if (account.cash < amount) {
+        account.contributed += amount - account.cash;
+        account.cash = amount;
+      }
     }
 
     function classifyLeg(mode, assigned) {
@@ -739,52 +794,64 @@
 
     function runWheelBacktest(prices, settings) {
       const trades = [];
-      const firstClose = prices[0].close;
-      const finalPrice = prices[prices.length - 1].close;
       const firstEntryIndex = findNextEntryIndex(prices, 0, settings.entryTiming);
-      const firstEntryPrice = firstEntryIndex === -1
-        ? firstClose
-        : settings.entryTiming === 'fridayClose' ? prices[firstEntryIndex].close : prices[firstEntryIndex].open;
+      if (firstEntryIndex === -1) {
+        throw new Error('No valid entry day was found in the selected range.');
+      }
+      const firstEntry = prices[firstEntryIndex];
+      const firstEntryPrice = entryPriceOf(firstEntry, settings.entryTiming);
+      const finalBar = prices[prices.length - 1];
+      const finalPrice = finalBar.close;
       const firstPutStrike = getOptionStrike(firstEntryPrice * (1 - settings.putOtmPercent / 100), 'down');
       const initialCapital = roundTo(firstPutStrike * CONTRACT_SIZE, 2);
+      const account = createAccount(initialCapital);
+
       let index = 0;
       let mode = 'put';
-      let cash = initialCapital;
       let shares = 0;
       let totalPremium = 0;
       let putAssignedCount = 0;
       let putExpiredCount = 0;
       let callAssignedCount = 0;
       let callExpiredCount = 0;
+      let raisedCallCount = 0;
       let skippedTailDays = 0;
-      let stockCostBasis = null;
-      let stockMovePL = 0;
+      let stockMarkPrice = null;
+      let assignmentStrike = null;
+      let lastExpiryDate = null;
 
       while (index < prices.length - 1) {
         const entryIndex = findNextEntryIndex(prices, index, settings.entryTiming);
         if (entryIndex === -1) break;
-
         const entry = prices[entryIndex];
-        const targetExpirationDate = getTargetExpirationDate(entry.date, settings.expirationPreset, settings.entryTiming);
         const expiryIndex = findExpirationIndex(prices, entryIndex, settings.expirationPreset, settings.entryTiming);
         if (expiryIndex === -1) {
           skippedTailDays = prices.length - entryIndex - 1;
           break;
         }
-
-        const entryPrice = settings.entryTiming === 'fridayClose' ? entry.close : entry.open;
         const expiry = prices[expiryIndex];
-        const calendarDaysToExpiry = Math.max(1, Math.round((startOfUtcDay(targetExpirationDate).getTime() - startOfUtcDay(entry.date).getTime()) / (24 * 60 * 60 * 1000)));
+        const entryPrice = entryPriceOf(entry, settings.entryTiming);
+
+        const calendarDaysToExpiry = Math.max(1, Math.round((startOfUtcDay(expiry.date).getTime() - startOfUtcDay(entry.date).getTime()) / DAY_MS));
         const isPut = mode === 'put';
-        const rawTarget = isPut
-          ? entryPrice * (1 - settings.putOtmPercent / 100)
-          : entryPrice * (1 + settings.callOtmPercent / 100);
-        const strike = getOptionStrike(rawTarget, isPut ? 'down' : 'up');
+        let strike;
+        let strikeRaisedToAssignment = false;
+        if (isPut) {
+          strike = getOptionStrike(entryPrice * (1 - settings.putOtmPercent / 100), 'down');
+          // Cash-secured: hold the full strike value in cash, adding capital if needed.
+          ensureCash(account, strike * CONTRACT_SIZE);
+        } else {
+          // Never sell a call below the price the shares were assigned at.
+          const otmStrike = getOptionStrike(entryPrice * (1 + settings.callOtmPercent / 100), 'up');
+          strike = Math.max(otmStrike, assignmentStrike);
+          strikeRaisedToAssignment = strike > otmStrike;
+          if (strikeRaisedToAssignment) raisedCallCount += 1;
+        }
         const premiumPerShare = isPut
           ? blackScholesPutPrice(entryPrice, strike, calendarDaysToExpiry, settings.iv, settings.riskFreeRate)
           : blackScholesCallPrice(entryPrice, strike, calendarDaysToExpiry, settings.iv, settings.riskFreeRate);
         const premiumCollected = roundTo(premiumPerShare * CONTRACT_SIZE, 2);
-        cash += premiumCollected;
+        account.cash += premiumCollected;
         totalPremium += premiumCollected;
 
         let assigned;
@@ -795,11 +862,12 @@
         if (isPut) {
           assigned = expiry.close < strike;
           if (assigned) {
-            cash -= strike * CONTRACT_SIZE;
+            account.cash -= strike * CONTRACT_SIZE;
             shares = CONTRACT_SIZE;
             stockValuePL = roundTo((expiry.close - strike) * CONTRACT_SIZE, 2);
             stockExitPrice = expiry.close;
-            stockCostBasis = expiry.close;
+            stockMarkPrice = expiry.close;
+            assignmentStrike = strike;
             stockCostBasisType = 'Assignment';
             stockCostBasisForTrade = strike;
             mode = 'call';
@@ -808,29 +876,26 @@
             putExpiredCount += 1;
           }
         } else {
-          stockCostBasisForTrade = stockCostBasis;
+          stockCostBasisForTrade = stockMarkPrice;
+          stockCostBasisType = 'Prior close';
           assigned = expiry.close > strike;
           if (assigned) {
-            stockValuePL = roundTo((strike - stockCostBasis) * CONTRACT_SIZE, 2);
+            stockValuePL = roundTo((strike - stockMarkPrice) * CONTRACT_SIZE, 2);
             stockExitPrice = strike;
-            stockCostBasisType = 'Prior close';
-            cash += strike * CONTRACT_SIZE;
+            account.cash += strike * CONTRACT_SIZE;
             shares = 0;
-            stockCostBasis = null;
+            stockMarkPrice = null;
+            assignmentStrike = null;
             mode = 'put';
             callAssignedCount += 1;
           } else {
-            stockValuePL = roundTo((expiry.close - stockCostBasis) * CONTRACT_SIZE, 2);
+            stockValuePL = roundTo((expiry.close - stockMarkPrice) * CONTRACT_SIZE, 2);
             stockExitPrice = expiry.close;
-            stockCostBasisType = 'Prior close';
-            stockCostBasis = expiry.close;
+            stockMarkPrice = expiry.close;
             callExpiredCount += 1;
           }
         }
-
-        stockMovePL += stockValuePL;
-        const tradeProfit = roundTo(stockValuePL + premiumCollected, 2);
-        const status = classifyLeg(isPut ? 'put' : 'call', assigned);
+        lastExpiryDate = expiry.date;
 
         trades.push({
           leg: isPut ? 'Cash-Secured Put' : 'Covered Call',
@@ -839,52 +904,74 @@
           expirationDate: expiry.date,
           expirationClose: expiry.close,
           strike,
+          strikeRaisedToAssignment,
           calendarDaysToExpiry,
-          moneynessPercent: isPut ? settings.putOtmPercent : settings.callOtmPercent,
-          moneynessLabel: isPut ? 'OTM Put' : 'OTM Call',
           premiumCollected,
-          status,
+          status: classifyLeg(isPut ? 'put' : 'call', assigned),
           stockValuePL,
           stockCostBasis: stockCostBasisForTrade,
           stockCostBasisType,
           stockExitPrice,
-          tradeProfit,
+          tradeProfit: roundTo(stockValuePL + premiumCollected, 2),
           sharesAfterExpiry: shares,
-          cashAfterExpiry: roundTo(cash, 2)
+          cashAfterExpiry: roundTo(account.cash, 2)
         });
-
         index = settings.entryTiming === 'fridayClose' ? expiryIndex : expiryIndex + 1;
       }
 
-      const finalPortfolioValue = roundTo(cash + shares * finalPrice, 2);
-      const holdFinalPL = roundTo((finalPrice - firstEntryPrice) * CONTRACT_SIZE, 2);
-      const totalWheelPL = roundTo(finalPortfolioValue - initialCapital, 2);
-      const finalStockMarkPL = shares > 0 && stockCostBasis !== null
-        ? roundTo((finalPrice - stockCostBasis) * CONTRACT_SIZE, 2)
-        : 0;
-      const totalStockValuePL = roundTo(stockMovePL + finalStockMarkPL, 2);
-
+      const hasTail = shares > 0 && lastExpiryDate !== null && finalBar.date > lastExpiryDate;
+      const totalWheelPL = roundTo(account.cash + shares * finalPrice - account.contributed, 2);
+      const holdCapital = roundTo(firstEntryPrice * CONTRACT_SIZE, 2);
+      const holdStockPL = roundTo((finalPrice - firstEntryPrice) * CONTRACT_SIZE, 2);
+      const totalHoldPL = holdStockPL;
+      const totalStockValuePL = roundTo(totalWheelPL - totalPremium, 2);
       return {
         trades,
         totalPremium: roundTo(totalPremium, 2),
         totalStockValuePL,
         totalWheelPL,
-        totalHoldPL: holdFinalPL,
-        differenceVsHold: roundTo(totalWheelPL - holdFinalPL, 2),
+        totalHoldPL,
+        holdStockPL,
+        holdCapital,
+        differenceVsHold: roundTo(totalWheelPL - totalHoldPL, 2),
+        capitalUsed: roundTo(account.contributed, 2),
+        returnPct: (totalWheelPL / account.contributed) * 100,
+        holdReturnPct: (totalHoldPL / holdCapital) * 100,
+        tailStockPL: hasTail ? roundTo((finalPrice - stockMarkPrice) * CONTRACT_SIZE, 2) : null,
+        tailFromPrice: hasTail ? stockMarkPrice : null,
+        lastExpiryDate,
         putAssignedCount,
         putExpiredCount,
         callAssignedCount,
         callExpiredCount,
+        raisedCallCount,
         skippedTailDays,
         startPrice: firstEntryPrice,
         endPrice: finalPrice,
         totalTradingDays: prices.length,
-        finalDate: prices[prices.length - 1].date,
-        endingCash: roundTo(cash, 2),
+        finalDate: finalBar.date,
+        endingCash: roundTo(account.cash, 2),
         endingShareCount: shares,
         initialCapital,
         firstPutStrike
       };
+    }
+
+    function getDifferenceBreakdown(result) {
+      return [
+        { label: 'Premium collected', value: result.totalPremium },
+        { label: 'Stock P/L vs hold', value: roundTo(result.totalStockValuePL - result.holdStockPL, 2) }
+      ];
+    }
+
+    function describeDifference(strategyName, difference, breakdown) {
+      const describe = (items) => items.map((item) => `${item.label.charAt(0).toLowerCase()}${item.label.slice(1)} (${formatSignedMoney(item.value)})`).join(', ');
+      const helped = breakdown.filter((item) => item.value > 0.005);
+      const hurt = breakdown.filter((item) => item.value < -0.005);
+      const headline = difference >= 0
+        ? `${strategyName} beat hold by ${formatMoney(difference)}.`
+        : `Hold beat the ${strategyName.toLowerCase()} by ${formatMoney(-difference)}.`;
+      return `${headline} In the ${strategyName.toLowerCase()}'s favor: ${helped.length ? describe(helped) : 'nothing'}. Against it: ${hurt.length ? describe(hurt) : 'nothing'}.`;
     }
 
     function renderSummary(result, settings, meta) {
@@ -892,12 +979,12 @@
         {
           label: 'Wheel P/L',
           value: formatSignedMoney(result.totalWheelPL),
-          note: 'Net strategy P/L through the final date'
+          note: `${formatSignedPercent(result.returnPct)} on ${formatMoney(result.capitalUsed)} capital`
         },
         {
           label: 'Buy & Hold P/L',
           value: formatSignedMoney(result.totalHoldPL),
-          note: '100 shares from the first selected entry to the final close'
+          note: `${formatSignedPercent(result.holdReturnPct)} on ${formatMoney(result.holdCapital)}. 100 shares from the first entry`
         },
         {
           label: 'Difference vs Hold',
@@ -907,15 +994,14 @@
         {
           label: 'Premium Collected',
           value: formatMoney(result.totalPremium),
-          note: 'Estimated option premium across cycles'
+          note: 'Black-Scholes estimate across cycles'
         },
         {
           label: 'Stock Value P/L',
           value: formatSignedMoney(result.totalStockValuePL),
-          note: 'Realized assignments and marked stock movement'
+          note: 'Realized assignments plus shares marked to the final close'
         }
       ];
-
       els.summaryGrid.innerHTML = cards.map((card) => `
         <article class="metric-card glass rounded-[1.5rem] p-5">
           <p class="font-mono text-xs uppercase tracking-[0.2em] text-slate-500">${card.label}</p>
@@ -932,13 +1018,15 @@
         <div>${result.trades.length} completed cycles</div>
       `;
 
+      const breakdown = getDifferenceBreakdown(result);
       const detailCards = [
         {
           title: 'Wheel recipe',
           lines: [
             getPresetLabel(settings.expirationPreset),
             `${formatPercent(settings.putOtmPercent)} OTM cash-secured put`,
-            `${formatPercent(settings.callOtmPercent)} OTM covered call`
+            `${formatPercent(settings.callOtmPercent)} OTM covered call, never below the put assignment price`,
+            result.raisedCallCount > 0 ? `${result.raisedCallCount} call strike(s) raised to the assignment price` : 'No call strikes needed raising'
           ]
         },
         {
@@ -946,14 +1034,19 @@
           lines: [
             `IV: ${formatVolPercent(settings.iv)}`,
             `Risk-free rate: ${formatPercent(settings.riskFreeRate * 100)}`,
-            'Black-Scholes premium estimate on each cycle'
+            'Black-Scholes premium estimate on each cycle',
+            'Dividends and interest on idle cash are not counted'
           ]
         },
         {
-          title: 'Benchmark',
+          title: 'Capital',
           lines: [
-            `First modeled put strike: ${formatMoney(result.firstPutStrike)}`,
-            'Hold benchmark: 100 shares from the first selected entry price'
+            `Starting cash: ${formatMoney(result.initialCapital)} (first put strike ${formatMoney(result.firstPutStrike)} × 100)`,
+            result.capitalUsed > result.initialCapital + 0.005
+              ? `Added ${formatMoney(result.capitalUsed - result.initialCapital)} to keep later puts fully cash-secured`
+              : 'No extra capital was needed to secure later puts',
+            `Capital used: ${formatMoney(result.capitalUsed)}`,
+            `Hold benchmark: 100 shares from ${formatMoney(result.startPrice)}`
           ]
         },
         {
@@ -965,7 +1058,6 @@
           ]
         }
       ];
-
       els.detailCards.innerHTML = detailCards.map((card) => `
         <div class="rounded-2xl border border-slate-200 bg-white/70 p-4">
           <h3 class="text-sm font-bold uppercase tracking-[0.16em] text-slate-500">${card.title}</h3>
@@ -1013,13 +1105,10 @@
       }).join('');
 
       const completionNote = result.skippedTailDays > 0
-        ? `The final ${result.skippedTailDays} trading day(s) were omitted because the selected range did not leave enough time for another ${getPresetLabel(settings.expirationPreset)} expiration.`
+        ? `No new option was sold in the final ${result.skippedTailDays} trading day(s) because there was not enough time left to reach another ${getPresetLabel(settings.expirationPreset)} expiration.${result.tailStockPL !== null ? ' The shares held over that stretch are marked to the final close in the ledger.' : ''}`
         : 'Every displayed wheel cycle had enough time to reach the selected expiration rule.';
 
-      const performanceNote = result.differenceVsHold >= 0
-        ? `Wheel outperformed hold here because estimated premium income and strike selection offset the stock path better than simply owning 100 shares.`
-        : `Hold outperformed wheel here because the stock path produced more directional upside than the wheel captured through estimated premium and assignment flows.`;
-
+      const performanceNote = describeDifference('Wheel', result.differenceVsHold, breakdown);
       els.tailNote.textContent = `${performanceNote} ${completionNote}`;
     }
 
@@ -1060,7 +1149,7 @@
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">
               ${formatMoney(trade.entryPrice)} → ${formatMoney(trade.expirationClose)}
             </td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}${trade.strikeRaisedToAssignment ? '<div class="mt-1 font-sans text-[11px] text-slate-500">raised to assignment</div>' : ''}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.premiumCollected)}</td>
             <td class="whitespace-nowrap px-4 py-3"><span class="status-pill text-xs ${statusClass}">${trade.status}</span></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${stockValueClass}">
@@ -1071,7 +1160,33 @@
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${tradeProfitClass}">${formatSignedMoney(trade.tradeProfit)}</td>
           </tr>
         `;
-      }).join('');
+      }).join('') + renderLedgerFooter(result);
+    }
+
+    function renderLedgerFooter(result) {
+      const cell = 'whitespace-nowrap px-4 py-3 font-mono font-semibold';
+      const tone = (value) => (value >= 0 ? 'text-green-700' : 'text-red-700');
+      const note = (text) => `<div class="mt-1 font-sans text-[11px] font-normal text-slate-500">${text}</div>`;
+      const rows = [];
+      if (result.tailStockPL !== null) {
+        rows.push(`
+          <tr class="bg-slate-50/70">
+            <td colspan="4" class="px-4 py-3 text-sm font-semibold text-slate-700">Mark to final close${note(`${formatDate(result.lastExpiryDate)} → ${formatDate(result.finalDate)} · shares held with no open call`)}</td>
+            <td class="${cell} text-slate-400">—</td>
+            <td></td>
+            <td class="${cell} ${tone(result.tailStockPL)}">${formatSignedMoney(result.tailStockPL)}${note(`Prior close ${formatMoney(result.tailFromPrice)} → Mark ${formatMoney(result.endPrice)}`)}</td>
+            <td class="${cell} ${tone(result.tailStockPL)}">${formatSignedMoney(result.tailStockPL)}</td>
+          </tr>`);
+      }
+      rows.push(`
+          <tr class="border-t-2 border-slate-300 bg-slate-100/80">
+            <td colspan="4" class="px-4 py-3 text-sm font-bold text-slate-900">Total${note('Matches Wheel P/L above')}</td>
+            <td class="${cell} text-slate-800">${formatMoney(result.totalPremium)}</td>
+            <td></td>
+            <td class="${cell} ${tone(result.totalStockValuePL)}">${formatSignedMoney(result.totalStockValuePL)}</td>
+            <td class="${cell} ${tone(result.totalWheelPL)}">${formatSignedMoney(result.totalWheelPL)}</td>
+          </tr>`);
+      return rows.join('');
     }
 
     function renderResult(settings, meta, result) {
@@ -1110,8 +1225,11 @@
       lines.push(['Risk Free Rate Percent', roundTo(settings.riskFreeRate * 100, 2)].map(toCsvValue).join(','));
       lines.push(['Initial Capital', result.initialCapital].map(toCsvValue).join(','));
       lines.push(['Total Premium', result.totalPremium].map(toCsvValue).join(','));
+      lines.push(['Capital Used', result.capitalUsed].map(toCsvValue).join(','));
       lines.push(['Wheel P/L', result.totalWheelPL].map(toCsvValue).join(','));
+      lines.push(['Wheel Return Percent', roundTo(result.returnPct, 2)].map(toCsvValue).join(','));
       lines.push(['Buy & Hold P/L', result.totalHoldPL].map(toCsvValue).join(','));
+      lines.push(['Buy & Hold Return Percent', roundTo(result.holdReturnPct, 2)].map(toCsvValue).join(','));
       lines.push(['Difference vs Hold', result.differenceVsHold].map(toCsvValue).join(','));
       lines.push([]);
       lines.push([
@@ -1144,6 +1262,10 @@
         ].map(toCsvValue).join(','));
       });
 
+      if (result.tailStockPL !== null) {
+        lines.push(['Mark to final close', `${formatDate(result.lastExpiryDate)} to ${formatDate(result.finalDate)}`, '', '', '', '', result.tailStockPL, '', '', '', result.tailStockPL].map(toCsvValue).join(','));
+      }
+      lines.push(['Total', '', '', '', result.totalPremium, '', result.totalStockValuePL, '', '', '', result.totalWheelPL].map(toCsvValue).join(','));
       const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');

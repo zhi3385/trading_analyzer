@@ -40,6 +40,10 @@
       overflow: auto;
       scrollbar-width: thin;
     }
+    html {
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
   </style>
 </head>
 <body>
@@ -61,7 +65,7 @@
           </p>
           <div class="mt-8 rounded-[1.5rem] border border-amber-300 bg-amber-50 p-5 text-sm text-amber-950">
             <p class="font-bold">Pricing approximation</p>
-            <p class="mt-1">With high IV and relatively flat skew, the calls' extrinsic values may be similar, so this model approximates the debit as half the spread width. Actual debit can differ with IV skew, rates, dividends, and time to expiration. This backtest uses historical stock prices, not historical option quotes, and models expiration payoff using intrinsic value only; treat results as illustrative.</p>
+            <p class="mt-1">With high IV and relatively flat skew, the calls' extrinsic values may be similar, so this model prices the spread at the long call's intrinsic value at entry (entry price minus the lower strike), treating both calls' extrinsic value as equal. Because the center is rounded down, that is half the width plus the distance from the center to the entry price. Actual debit can differ with IV skew, rates, dividends, and time to expiration. This backtest uses historical stock prices, not historical option quotes, and models expiration payoff using intrinsic value only; treat results as illustrative.</p>
           </div>
         </div>
 
@@ -108,7 +112,7 @@
             </label>
 
             <div class="rounded-2xl border border-dashed border-slate-300 bg-white/60 p-4 text-sm text-slate-600">
-              Each cycle opens one spread centered on a rounded-down strike anchor. For higher-priced stocks the center uses the nearest lower level ending in 0 or 5, and for lower-priced stocks it uses the nearest lower whole number. Lower strike = center minus half the width, upper strike = center plus half the width, debit = half the width, max value = full width.
+              Each cycle opens one spread centered on a rounded-down strike anchor. For higher-priced stocks the center uses the nearest lower level ending in 0 or 5, and for lower-priced stocks it uses the nearest lower whole number. Lower strike = center minus half the width, upper strike = center plus half the width, debit = entry price minus the lower strike (half the width plus the distance above the center), max value = full width. The width must be at least twice the strike step ($10 above $100) or the debit could exceed the max value.
             </div>
 
             <div class="flex flex-col gap-3 sm:flex-row">
@@ -204,10 +208,6 @@
       return new Date(date.getTime() + days * 24 * 60 * 60 * 1000);
     }
 
-    function addUtcMonths(date, months) {
-      return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, date.getUTCDate()));
-    }
-
     function startOfUtcDay(date) {
       return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
     }
@@ -248,6 +248,12 @@
       }
       const prefix = value > 0 ? '+' : '';
       return `${prefix}${formatMoney(value)}`;
+    }
+    function formatSignedPercent(value) {
+      if (value === null || value === undefined || !Number.isFinite(value)) {
+        return 'N/A';
+      }
+      return `${value > 0 ? '+' : ''}${value.toFixed(2)}%`;
     }
 
     function setStatus(message, tone) {
@@ -290,31 +296,34 @@
       return new Date(Date.UTC(year, monthIndex, 1 + daysUntilFriday + 14));
     }
 
-    function getTargetExpirationDate(entryDate, expirationPresetKey) {
-      const preset = EXPIRATION_PRESETS[expirationPresetKey];
-      if (!preset) return null;
+    const DAY_MS = 24 * 60 * 60 * 1000;
 
-      const normalizedEntry = startOfUtcDay(entryDate);
+    function firstFridayOnOrAfter(date) {
+      const day = startOfUtcDay(date);
+      return addDays(day, (5 - day.getUTCDay() + 7) % 7);
+    }
+
+    function getTargetExpirationDate(entryDate, presetKey, entryTiming) {
+      const preset = EXPIRATION_PRESETS[presetKey];
+      if (!preset) {
+        return null;
+      }
+      const entryDay = startOfUtcDay(entryDate);
       if (preset.mode === 'friday-weeks') {
-        const mondayDistance = normalizedEntry.getUTCDay() === 1 ? 0 : (8 - normalizedEntry.getUTCDay()) % 7;
-        const monday = addDays(normalizedEntry, mondayDistance);
-        const firstFriday = addDays(monday, 4);
-        return addDays(firstFriday, (preset.weeks - 1) * 7);
+        // A Friday-close entry (or Thursday before a Friday holiday) starts counting next week.
+        const extraWeeks = entryTiming === 'fridayClose' ? preset.weeks : preset.weeks - 1;
+        return addDays(firstFridayOnOrAfter(entryDay), extraWeeks * 7);
       }
-
-      let expiration;
-      if (expirationPresetKey === 'bimonthly') {
-        const targetMonth = addUtcMonths(normalizedEntry, 2);
-        expiration = getThirdFriday(targetMonth.getUTCFullYear(), targetMonth.getUTCMonth());
-      } else {
-        const currentMonth = new Date(Date.UTC(normalizedEntry.getUTCFullYear(), normalizedEntry.getUTCMonth(), 1));
-        expiration = getThirdFriday(currentMonth.getUTCFullYear(), currentMonth.getUTCMonth());
-        if (expiration <= normalizedEntry) {
-          const nextMonth = addUtcMonths(currentMonth, 1);
-          expiration = getThirdFriday(nextMonth.getUTCFullYear(), nextMonth.getUTCMonth());
-        }
+      // First third Friday after the entry, then step whole months. A Friday-close entry counts from
+      // its week's Friday, so a Thursday entry before a Friday holiday does not pick that holiday.
+      // Months are stepped as (year, monthIndex) so day-of-month overflow cannot skip a month.
+      const anchor = entryTiming === 'fridayClose' ? firstFridayOnOrAfter(entryDay) : entryDay;
+      const year = anchor.getUTCFullYear();
+      let month = anchor.getUTCMonth();
+      while (getThirdFriday(year, month).getTime() <= anchor.getTime()) {
+        month += 1;
       }
-      return expiration;
+      return getThirdFriday(year, month + preset.months - 1);
     }
 
     async function fetchYahooData(endpoint) {
@@ -340,7 +349,7 @@
     }
 
     async function fetchHistoricalPrices(ticker, startDate, endDate) {
-      const period1 = Math.floor(startDate.getTime() / 1000);
+      const period1 = Math.floor(addDays(startDate, -7).getTime() / 1000);
       const period2 = Math.floor(addDays(endDate, 1).getTime() / 1000);
       const endpoint = `v8/finance/chart/${encodeURIComponent(ticker)}?period1=${period1}&period2=${period2}&interval=1d&includePrePost=false&events=div%2Csplits`;
       const json = await fetchYahooData(endpoint);
@@ -363,6 +372,15 @@
           close: roundTo(closes[index], 2)
         });
       }
+      // The request starts a week early so the first in-range day knows whether it opens its week
+      // (for example, a start date on the Tuesday after a Monday holiday).
+      const firstInRange = prices.findIndex((bar) => bar.date.getTime() >= startDate.getTime());
+      if (firstInRange === -1) {
+        throw new Error('No daily data was returned for the selected range.');
+      }
+      const lookbackBar = prices[firstInRange - 1];
+      prices.splice(0, firstInRange);
+      prices[0].previousDate = lookbackBar ? lookbackBar.date : null;
       if (prices.length < 2) {
         throw new Error('Not enough daily data returned for the selected range.');
       }
@@ -434,26 +452,49 @@
       }
     }
 
+    function weekStartKey(date) {
+      const day = startOfUtcDay(date);
+      return addDays(day, -((day.getUTCDay() + 6) % 7)).getTime();
+    }
+
+    // Monday-open entries use the first trading day of each week (Tuesday after a Monday holiday).
+    // Friday-close entries use the last trading day of each week (Thursday before a Friday holiday).
+    function isEntryDay(prices, index, entryTiming) {
+      const bar = prices[index];
+      if (entryTiming === 'fridayClose') {
+        if (!Number.isFinite(bar.close)) return false;
+        const next = prices[index + 1];
+        return next ? weekStartKey(next.date) !== weekStartKey(bar.date) : bar.date.getUTCDay() === 5;
+      }
+      if (!Number.isFinite(bar.open)) return false;
+      const previousDate = index > 0 ? prices[index - 1].date : bar.previousDate;
+      return previousDate ? weekStartKey(previousDate) !== weekStartKey(bar.date) : bar.date.getUTCDay() === 1;
+    }
+
     function findNextEntryIndex(prices, startIndex, entryTiming) {
-      const targetWeekday = entryTiming === 'fridayClose' ? 5 : 1;
       for (let index = startIndex; index < prices.length; index += 1) {
-        const price = prices[index];
-        const entryPrice = entryTiming === 'fridayClose' ? price.close : price.open;
-        if (price.date.getUTCDay() === targetWeekday && Number.isFinite(entryPrice)) {
+        if (isEntryDay(prices, index, entryTiming)) {
           return index;
         }
       }
       return -1;
     }
 
-    function findExpirationIndex(prices, entryIndex, expirationPreset) {
-      const targetDate = getTargetExpirationDate(prices[entryIndex].date, expirationPreset);
-      if (!targetDate) return -1;
+    function entryPriceOf(bar, entryTiming) {
+      return entryTiming === 'fridayClose' ? bar.close : bar.open;
+    }
+
+    function findExpirationIndex(prices, entryIndex, expirationPreset, entryTiming) {
+      const target = getTargetExpirationDate(prices[entryIndex].date, expirationPreset, entryTiming);
+      if (!target) {
+        return -1;
+      }
+      // Use the target day, or the last trading day before it when the target is a holiday.
       let expirationIndex = -1;
       for (let index = entryIndex + 1; index < prices.length; index += 1) {
         const priceDate = startOfUtcDay(prices[index].date).getTime();
-        if (priceDate === targetDate.getTime()) return index;
-        if (priceDate > targetDate.getTime()) return expirationIndex;
+        if (priceDate === target.getTime()) return index;
+        if (priceDate > target.getTime()) return expirationIndex;
         expirationIndex = index;
       }
       return -1;
@@ -487,8 +528,7 @@
         if (entryIndex === -1) break;
 
         const entry = prices[entryIndex];
-        const expirationDate = getTargetExpirationDate(entry.date, settings.expirationPreset);
-        const expiryIndex = findExpirationIndex(prices, entryIndex, settings.expirationPreset);
+        const expiryIndex = findExpirationIndex(prices, entryIndex, settings.expirationPreset, settings.entryTiming);
         if (expiryIndex === -1) {
           skippedTailDays = prices.length - entryIndex - 1;
           break;
@@ -500,12 +540,15 @@
         const lowerStrike = roundTo(centerStrike - halfWidth, 2);
         const upperStrike = roundTo(centerStrike + halfWidth, 2);
         const debitPerShare = roundTo(entryPrice - lowerStrike, 2);
+        if (debitPerShare >= settings.spreadWidth) {
+          throw new Error(`A $${settings.spreadWidth} width is too narrow at a $${entryPrice.toFixed(2)} entry price: the debit ($${debitPerShare.toFixed(2)}) would reach the spread's max value. Use a width of at least $${2 * (entryPrice >= 100 ? 5 : 1)}.`);
+        }
         const debit = roundTo(debitPerShare * CONTRACT_SIZE, 2);
         const spreadValuePerShare = clamp(expiry.close - lowerStrike, 0, settings.spreadWidth);
         const spreadValue = roundTo(spreadValuePerShare * CONTRACT_SIZE, 2);
         const tradePL = roundTo(spreadValue - debit, 2);
         const status = classifyTrade(tradePL, spreadValuePerShare, settings.spreadWidth);
-        const calendarDays = Math.max(1, Math.round((startOfUtcDay(expirationDate).getTime() - startOfUtcDay(entry.date).getTime()) / (24 * 60 * 60 * 1000)));
+        const calendarDays = Math.max(1, Math.round((startOfUtcDay(expiry.date).getTime() - startOfUtcDay(entry.date).getTime()) / DAY_MS));
 
         totalPL += tradePL;
         totalDebit += debit;
@@ -532,6 +575,9 @@
       }
 
       const holdFinalPL = roundTo((finalPrice - benchmarkStartPrice) * CONTRACT_SIZE, 2);
+      const holdCapital = roundTo(benchmarkStartPrice * CONTRACT_SIZE, 2);
+      // One spread is open at a time, so the largest debit is the capital the strategy needs.
+      const maxDebit = trades.reduce((max, trade) => Math.max(max, trade.debit), 0);
       const averageDebit = trades.length ? roundTo(totalDebit / trades.length, 2) : 0;
       const averageDebitPerShare = averageDebit / CONTRACT_SIZE;
       return {
@@ -539,6 +585,10 @@
         totalPL: roundTo(totalPL, 2),
         averagePL: trades.length ? roundTo(totalPL / trades.length, 2) : 0,
         holdPL: holdFinalPL,
+        holdCapital,
+        maxDebit,
+        returnPct: maxDebit > 0 ? (totalPL / maxDebit) * 100 : null,
+        holdReturnPct: (holdFinalPL / holdCapital) * 100,
         differenceVsHold: roundTo(totalPL - holdFinalPL, 2),
         winCount,
         maxProfitCount,
@@ -560,8 +610,9 @@
         { label: 'Spread vs Hold', value: formatSignedMoney(result.differenceVsHold), note: `${formatSignedMoney(result.totalPL)} spread minus ${formatSignedMoney(result.holdPL)} hold` },
         { label: 'Completed Entries', value: String(result.trades.length), note: EXPIRATION_PRESETS[settings.expirationPreset].label },
         { label: 'Win Count', value: String(result.winCount), note: `${result.maxProfitCount} hit max profit` },
-        { label: 'Risk Box', value: `${formatMoney(result.maxProfit)} / ${formatSignedMoney(result.maxLoss)}`, note: 'Max profit / max loss per spread' },
-        { label: 'Average Debit', value: formatMoney(result.debit), note: `${formatMoney(result.maxValue)} max value at expiry` }
+        { label: 'Risk Box', value: `${formatMoney(result.maxProfit)} / ${formatSignedMoney(result.maxLoss)}`, note: 'Average max profit / average max loss per spread' },
+        { label: 'Average Debit', value: formatMoney(result.debit), note: `${formatMoney(result.maxValue)} max value at expiry` },
+        { label: 'Return on Capital', value: formatSignedPercent(result.returnPct), note: `On ${formatMoney(result.maxDebit)} (largest debit, one spread at a time). Hold: ${formatSignedPercent(result.holdReturnPct)} on ${formatMoney(result.holdCapital)}` }
       ];
 
       els.summaryGrid.innerHTML = cards.map((card) => `
@@ -635,6 +686,9 @@
       lines.push(['Hold 100 Shares P/L', result.holdPL].map(toCsvValue).join(','));
       lines.push(['Spread vs Hold', result.differenceVsHold].map(toCsvValue).join(','));
       lines.push(['Average P/L', result.averagePL].map(toCsvValue).join(','));
+      lines.push(['Capital (Largest Debit)', result.maxDebit].map(toCsvValue).join(','));
+      lines.push(['Return Percent', result.returnPct === null ? '' : roundTo(result.returnPct, 2)].map(toCsvValue).join(','));
+      lines.push(['Hold Return Percent', roundTo(result.holdReturnPct, 2)].map(toCsvValue).join(','));
       lines.push([]);
       lines.push(['Entry Date', 'Entry Price', 'Center Strike', 'Lower Strike', 'Upper Strike', 'Debit', 'Expiration Date', 'Exit Close', 'Spread Value', 'Trade P/L', 'Status'].map(toCsvValue).join(','));
       result.trades.forEach((trade) => {
