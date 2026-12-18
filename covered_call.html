@@ -304,7 +304,6 @@
                 <th class="px-4 py-3">Status</th>
                 <th class="px-4 py-3">Premium</th>
                 <th class="px-4 py-3">Stock Value P/L</th>
-                <th class="px-4 py-3">Stock P/L Basis</th>
                 <th class="px-4 py-3">Total P/L</th>
               </tr>
             </thead>
@@ -952,7 +951,7 @@
       if (!result.trades.length) {
         els.tradeTableBody.innerHTML = `
           <tr>
-            <td colspan="10" class="px-4 py-10 text-center text-sm text-slate-500">No full option cycles fit inside the selected date range. Increase the range or choose a shorter expiration cadence.</td>
+            <td colspan="9" class="px-4 py-10 text-center text-sm text-slate-500">No full option cycles fit inside the selected date range. Increase the range or choose a shorter expiration cadence.</td>
           </tr>
         `;
         return;
@@ -963,8 +962,8 @@
         const tradeProfitClass = trade.tradeProfit === null ? 'text-slate-400' : trade.tradeProfit >= 0 ? 'text-green-700' : 'text-red-700';
         const stockValueClass = trade.stockValuePL >= 0 ? 'text-green-700' : 'text-red-700';
         const stockCostBasisLabel = trade.status === 'Assigned'
-          ? `${trade.stockCostBasisType} ${formatMoney(trade.stockCostBasis)} · sale ${formatMoney(trade.stockExitPrice)}`
-          : `${trade.stockCostBasisType} ${formatMoney(trade.stockCostBasis)} · mark ${formatMoney(trade.stockExitPrice)}`;
+          ? `${trade.stockCostBasisType === 'Purchase' ? 'Purchase' : 'Prior close'} ${formatMoney(trade.stockCostBasis)} → sale ${formatMoney(trade.stockExitPrice)}`
+          : `${trade.stockCostBasisType === 'Purchase' ? 'Purchase' : 'Prior close'} ${formatMoney(trade.stockCostBasis)} → mark ${formatMoney(trade.stockExitPrice)}`;
 
         return `
           <tr class="hover:bg-amber-50/40">
@@ -977,8 +976,8 @@
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${trade.premiumCollected === null ? 'Not modeled' : formatMoney(trade.premiumCollected)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${stockValueClass}">
               ${formatSignedMoney(trade.stockValuePL)}
+              <div class="mt-1 font-sans text-[11px] font-normal text-slate-500">(${stockCostBasisLabel})</div>
             </td>
-            <td class="whitespace-nowrap px-4 py-3 text-xs ${trade.status === 'Assigned' ? 'text-slate-600' : 'text-amber-700'}">${stockCostBasisLabel}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${tradeProfitClass}">${trade.tradeProfit === null ? 'Not modeled' : formatSignedMoney(trade.tradeProfit)}</td>
           </tr>
         `;
@@ -1033,9 +1032,6 @@
         'Status',
         'Premium Collected',
         'Stock Value P/L',
-        'Stock P/L Basis',
-        'Stock P/L Basis Type',
-        'Stock Exit Price',
         'Total P/L'
       ].map(toCsvValue).join(','));
 
@@ -1049,9 +1045,6 @@
           trade.status,
           trade.premiumCollected,
           trade.stockValuePL,
-          trade.stockCostBasis,
-          trade.stockCostBasisType,
-          trade.stockExitPrice,
           trade.tradeProfit
         ].map(toCsvValue).join(','));
       });
