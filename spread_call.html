@@ -132,7 +132,6 @@
             <p class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Spread Ledger</p>
             <h2 class="mt-2 font-['Space_Grotesk'] text-2xl font-bold text-slate-900">Historical spread outcomes</h2>
           </div>
-          <div id="metaInfo" class="text-sm text-slate-600"></div>
         </div>
         <div class="table-wrap mt-6 rounded-2xl border border-slate-200 bg-white/80">
           <table class="min-w-full divide-y divide-slate-200 text-sm">
@@ -189,8 +188,7 @@
       errorBanner: document.getElementById('errorBanner'),
       resultsSection: document.getElementById('resultsSection'),
       summaryGrid: document.getElementById('summaryGrid'),
-      tradeTableBody: document.getElementById('tradeTableBody'),
-      metaInfo: document.getElementById('metaInfo')
+      tradeTableBody: document.getElementById('tradeTableBody')
     };
 
     function toDateInputValue(date) {
@@ -471,8 +469,6 @@
     function runSpreadBacktest(prices, settings) {
       const trades = [];
       const halfWidth = settings.spreadWidth / 2;
-      const debitPerShare = halfWidth;
-      const debit = roundTo(debitPerShare * CONTRACT_SIZE, 2);
       const firstEntryIndex = findNextEntryIndex(prices, 0, settings.entryTiming);
       const benchmarkStartPrice = firstEntryIndex === -1
         ? prices[0].close
@@ -484,6 +480,7 @@
       let maxProfitCount = 0;
       let maxLossCount = 0;
       let skippedTailDays = 0;
+      let totalDebit = 0;
 
       while (index < prices.length - 1) {
         const entryIndex = findNextEntryIndex(prices, index, settings.entryTiming);
@@ -502,6 +499,8 @@
         const centerStrike = getSpreadCenter(entryPrice);
         const lowerStrike = roundTo(centerStrike - halfWidth, 2);
         const upperStrike = roundTo(centerStrike + halfWidth, 2);
+        const debitPerShare = roundTo(entryPrice - lowerStrike, 2);
+        const debit = roundTo(debitPerShare * CONTRACT_SIZE, 2);
         const spreadValuePerShare = clamp(expiry.close - lowerStrike, 0, settings.spreadWidth);
         const spreadValue = roundTo(spreadValuePerShare * CONTRACT_SIZE, 2);
         const tradePL = roundTo(spreadValue - debit, 2);
@@ -509,6 +508,7 @@
         const calendarDays = Math.max(1, Math.round((startOfUtcDay(expirationDate).getTime() - startOfUtcDay(entry.date).getTime()) / (24 * 60 * 60 * 1000)));
 
         totalPL += tradePL;
+        totalDebit += debit;
         if (tradePL > 0) winCount += 1;
         if (status === 'Max Profit') maxProfitCount += 1;
         if (status === 'Max Loss') maxLossCount += 1;
@@ -532,6 +532,8 @@
       }
 
       const holdFinalPL = roundTo((finalPrice - benchmarkStartPrice) * CONTRACT_SIZE, 2);
+      const averageDebit = trades.length ? roundTo(totalDebit / trades.length, 2) : 0;
+      const averageDebitPerShare = averageDebit / CONTRACT_SIZE;
       return {
         trades,
         totalPL: roundTo(totalPL, 2),
@@ -542,10 +544,10 @@
         maxProfitCount,
         maxLossCount,
         skippedTailDays,
-        debit,
+        debit: averageDebit,
         maxValue: roundTo(settings.spreadWidth * CONTRACT_SIZE, 2),
-        maxProfit: roundTo((settings.spreadWidth - debitPerShare) * CONTRACT_SIZE, 2),
-        maxLoss: roundTo(-debit, 2),
+        maxProfit: roundTo((settings.spreadWidth - averageDebitPerShare) * CONTRACT_SIZE, 2),
+        maxLoss: roundTo(-averageDebit, 2),
         startPrice: benchmarkStartPrice,
         endPrice: finalPrice
       };
@@ -553,13 +555,13 @@
 
     function renderSummary(result, settings, meta) {
       const cards = [
-        { label: 'Completed Entries', value: String(result.trades.length), note: EXPIRATION_PRESETS[settings.expirationPreset].label },
         { label: 'Total P/L', value: formatSignedMoney(result.totalPL), note: `Avg ${formatSignedMoney(result.averagePL)} per spread` },
         { label: 'Hold 100 Shares', value: formatSignedMoney(result.holdPL), note: `${formatMoney(result.startPrice)} to ${formatMoney(result.endPrice)}` },
         { label: 'Spread vs Hold', value: formatSignedMoney(result.differenceVsHold), note: `${formatSignedMoney(result.totalPL)} spread minus ${formatSignedMoney(result.holdPL)} hold` },
+        { label: 'Completed Entries', value: String(result.trades.length), note: EXPIRATION_PRESETS[settings.expirationPreset].label },
         { label: 'Win Count', value: String(result.winCount), note: `${result.maxProfitCount} hit max profit` },
         { label: 'Risk Box', value: `${formatMoney(result.maxProfit)} / ${formatSignedMoney(result.maxLoss)}`, note: 'Max profit / max loss per spread' },
-        { label: 'Modeled Entry', value: formatMoney(result.debit), note: `${formatMoney(result.maxValue)} max value at expiry` }
+        { label: 'Average Debit', value: formatMoney(result.debit), note: `${formatMoney(result.maxValue)} max value at expiry` }
       ];
 
       els.summaryGrid.innerHTML = cards.map((card) => `
@@ -570,18 +572,6 @@
         </article>
       `).join('');
 
-      const tailText = result.skippedTailDays > 0
-        ? `${result.skippedTailDays} trailing trading day(s) were excluded because there was not enough time left to complete the selected cycle.`
-        : 'Every possible cycle in the selected range reached a complete expiration.';
-
-      els.metaInfo.innerHTML = `
-        <div class="font-semibold text-slate-700">${meta.longName || settings.ticker}</div>
-        <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}</div>
-        <div>Cadence: ${EXPIRATION_PRESETS[settings.expirationPreset].label}; entry uses ${settings.entryTiming === 'mondayOpen' ? 'Monday open' : 'Friday close'}, exit uses Friday close.</div>
-        <div>Hold benchmark: buy 100 shares at the first selected entry price and hold through the final date.</div>
-        <div>Flat-stock approximation: near the rounded strike center, the modeled spread settles near breakeven.</div>
-        <div>${tailText}</div>
-      `;
     }
 
     function renderTrades(result) {
