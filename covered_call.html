@@ -249,6 +249,13 @@
                   <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">%</span>
                 </div>
               </label>
+              <label class="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:col-span-2">
+                <input id="callFloorInput" name="callFloor" type="checkbox" class="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500">
+                <span class="text-sm text-slate-700">
+                  <span class="block font-semibold">Never sell calls below cost</span>
+                  <span class="block text-slate-500">When checked, a call strike that would fall below the price the shares were bought at is raised to it. Unchecked, calls always use the OTM percentage above.</span>
+                </span>
+              </label>
             </div>
 
             <div class="flex flex-col gap-3 sm:flex-row">
@@ -335,6 +342,7 @@
       expirationPreset: document.getElementById('expirationPresetInput'),
       entryTiming: document.getElementById('entryTimingInput'),
       otm: document.getElementById('otmInput'),
+      callFloor: document.getElementById('callFloorInput'),
       iv: document.getElementById('ivInput'),
       rate: document.getElementById('rateInput'),
       runButton: document.getElementById('runButton'),
@@ -652,6 +660,7 @@
         expirationPreset: els.expirationPreset.value,
         entryTiming: els.entryTiming.value,
         otmPercent: Number.parseFloat(els.otm.value),
+        callFloorAtCost: els.callFloor.checked,
         iv: parseRequiredPercentInput(els.iv.value),
         riskFreeRate: Number.parseFloat(els.rate.value) / 100
       };
@@ -665,6 +674,7 @@
         expirationPreset: settings.expirationPreset,
         entryTiming: settings.entryTiming,
         otmPercent: settings.otmPercent,
+        callFloorAtCost: settings.callFloorAtCost,
         iv: settings.iv === null ? '' : roundTo(settings.iv * 100, 2),
         riskFreeRate: roundTo(settings.riskFreeRate * 100, 2)
       }));
@@ -695,6 +705,7 @@
         if (saved.otmPercent !== undefined) {
           els.otm.value = saved.otmPercent;
         }
+        els.callFloor.checked = saved.callFloorAtCost === true;
         if (saved.iv !== undefined && saved.iv !== '') {
           els.iv.value = saved.iv;
         }
@@ -791,6 +802,8 @@
       let lastAssignmentClose = null;
       let skippedTailDays = 0;
       let stockMarkPrice = null;
+      let costBasis = null;
+      let raisedCallCount = 0;
       let lastExpiryDate = null;
 
       while (index < prices.length - 1) {
@@ -821,10 +834,15 @@
           ensureCash(account, entryPrice * CONTRACT_SIZE);
           account.cash -= entryPrice * CONTRACT_SIZE;
           shares = CONTRACT_SIZE;
+          costBasis = entryPrice;
         }
 
         const calendarDaysToExpiry = Math.max(1, Math.round((startOfUtcDay(expiry.date).getTime() - startOfUtcDay(entry.date).getTime()) / DAY_MS));
-        const strike = getCoveredCallStrike(entryPrice * (1 + settings.otmPercent / 100));
+        // Optionally never sell a call below the price the shares were bought at.
+        const otmStrike = getCoveredCallStrike(entryPrice * (1 + settings.otmPercent / 100));
+        const strike = settings.callFloorAtCost ? Math.max(otmStrike, getCoveredCallStrike(costBasis)) : otmStrike;
+        const strikeRaisedToCost = strike > otmStrike;
+        if (strikeRaisedToCost) raisedCallCount += 1;
         const premiumPerShare = blackScholesCallPrice(entryPrice, strike, calendarDaysToExpiry, settings.iv, settings.riskFreeRate);
         const premiumCollected = roundTo(premiumPerShare * CONTRACT_SIZE, 2);
         account.cash += premiumCollected;
@@ -852,6 +870,7 @@
           expirationDate: expiry.date,
           expirationClose: expiry.close,
           strike,
+          strikeRaisedToCost,
           calendarDaysToExpiry,
           endsAtRangeEnd,
           premiumCollected,
@@ -888,6 +907,7 @@
         tailFromPrice: hasTail ? stockMarkPrice : null,
         lastExpiryDate,
         assignmentCount,
+        raisedCallCount,
         otmCount,
         skippedTailDays,
         startPrice: benchmarkStartPrice,
@@ -966,7 +986,9 @@
           lines: [
             getPresetLabel(settings.expirationPreset),
             `Entry: ${settings.entryTiming === 'mondayOpen' ? 'Monday open' : 'Friday close'} · exit: expiration close`,
-            `${formatPercent(settings.otmPercent)} OTM`,
+            settings.callFloorAtCost
+              ? `${formatPercent(settings.otmPercent)} OTM, never below cost${result.raisedCallCount > 0 ? ` (${result.raisedCallCount} strike(s) raised)` : ''}`
+              : `${formatPercent(settings.otmPercent)} OTM`,
             '1 contract / 100 shares'
           ]
         },
@@ -1057,7 +1079,7 @@
           <tr class="hover:bg-amber-50/40">
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.entryDate)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.entryPrice)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}${trade.strikeRaisedToCost ? '<div class="mt-1 font-sans text-[11px] text-slate-500">raised to cost</div>' : ''}</td>
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.expirationDate)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.expirationClose)}</td>
             <td class="whitespace-nowrap px-4 py-3"><span class="status-pill ${statusClass}">${trade.status}</span></td>
@@ -1127,6 +1149,7 @@
       lines.push(['Expiration Preset', getPresetLabel(settings.expirationPreset)].map(toCsvValue).join(','));
       lines.push(['Entry Timing', settings.entryTiming === 'mondayOpen' ? 'Monday Open' : 'Friday Close'].map(toCsvValue).join(','));
       lines.push(['OTM Percent', settings.otmPercent].map(toCsvValue).join(','));
+      lines.push(['Calls Never Below Cost', settings.callFloorAtCost ? 'Yes' : 'No'].map(toCsvValue).join(','));
       lines.push(['IV Percent', settings.iv === null ? '' : roundTo(settings.iv * 100, 2)].map(toCsvValue).join(','));
       lines.push(['Risk Free Rate Percent', roundTo(settings.riskFreeRate * 100, 2)].map(toCsvValue).join(','));
       lines.push(['Total P/L', result.totalPL].map(toCsvValue).join(','));

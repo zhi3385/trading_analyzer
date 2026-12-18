@@ -1178,7 +1178,7 @@
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">
               ${formatMoney(trade.entryPrice)} → ${formatMoney(trade.expirationClose)}
             </td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}${trade.strikeRaisedToAssignment ? '<div class="mt-1 font-sans text-[11px] text-slate-500">raised to assignment</div>' : ''}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}${trade.strikeRaisedToAssignment ? '<div class="mt-1 font-sans text-[11px] text-slate-500">raised to cost</div>' : ''}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.premiumCollected)}</td>
             <td class="whitespace-nowrap px-4 py-3"><span class="status-pill text-xs ${statusClass}">${trade.status}</span></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${stockValueClass}">
