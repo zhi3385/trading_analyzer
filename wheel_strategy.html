@@ -1053,8 +1053,9 @@
           <tr class="hover:bg-teal-50/40">
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${trade.leg}</td>
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">
-              <div>Start: ${formatDate(trade.entryDate)}</div>
-              <div>End: ${formatDate(trade.expirationDate)}</div>
+              <div>${formatDate(trade.entryDate)}</div>
+              <div class="my-0.5 font-sans text-[10px] font-medium italic tracking-wide text-teal-600">to</div>
+              <div>${formatDate(trade.expirationDate)}</div>
               <div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days</div>
             </td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">
