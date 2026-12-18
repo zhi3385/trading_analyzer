@@ -549,6 +549,11 @@
       const lookbackBar = prices[firstInRange - 1];
       prices.splice(0, firstInRange);
       prices[0].previousDate = lookbackBar ? lookbackBar.date : null;
+      // Drop anything after the end date, so a weekend or holiday end date exits on the last trading day before it.
+      const endLimit = addDays(endDate, 1).getTime();
+      while (prices.length && prices[prices.length - 1].date.getTime() >= endLimit) {
+        prices.pop();
+      }
       if (prices.length < 2) {
         throw new Error('Not enough daily data was returned for the selected range.');
       }
@@ -792,10 +797,15 @@
         const entryIndex = findNextEntryIndex(prices, index, settings.entryTiming);
         if (entryIndex === -1) break;
         const entry = prices[entryIndex];
-        const expiryIndex = findExpirationIndex(prices, entryIndex, settings.expirationPreset, settings.entryTiming);
-        if (expiryIndex === -1) {
-          skippedTailDays = prices.length - entryIndex - 1;
-          break;
+        let expiryIndex = findExpirationIndex(prices, entryIndex, settings.expirationPreset, settings.entryTiming);
+        // Not enough time left for another full expiration: run the last cycle to the end date instead.
+        const endsAtRangeEnd = expiryIndex === -1;
+        if (endsAtRangeEnd) {
+          if (entryIndex >= prices.length - 1) {
+            skippedTailDays = prices.length - entryIndex - 1;
+            break;
+          }
+          expiryIndex = prices.length - 1;
         }
         const expiry = prices[expiryIndex];
         const entryPrice = entryPriceOf(entry, settings.entryTiming);
@@ -843,6 +853,7 @@
           expirationClose: expiry.close,
           strike,
           calendarDaysToExpiry,
+          endsAtRangeEnd,
           premiumCollected,
           status: assigned ? 'Assigned' : 'Expired OTM',
           stockValuePL,
@@ -942,7 +953,7 @@
 
       els.resultMeta.innerHTML = `
         <div class="font-semibold text-slate-700">${meta.longName || settings.ticker}</div>
-        <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}</div>
+        <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}${formatDate(result.finalDate) === formatDate(settings.endDate) ? '' : ` (last trading day ${formatDate(result.finalDate)})`}</div>
         <div>Entry uses ${settings.entryTiming === 'mondayOpen' ? 'Monday open' : 'Friday close'}; exit uses the selected Friday close.</div>
         <div>Benchmark ${formatMoney(result.startPrice)} to ${formatMoney(result.endPrice)}</div>
         <div>${result.trades.length} completed cycles</div>
@@ -1010,7 +1021,10 @@
         </div>
       `;
 
-      const completionNote = result.skippedTailDays > 0
+      const lastTrade = result.trades[result.trades.length - 1];
+      const completionNote = lastTrade && lastTrade.endsAtRangeEnd
+        ? `The last cycle exits at the end date (${formatDate(lastTrade.expirationDate)}) because there was not enough time left to reach another ${getPresetLabel(settings.expirationPreset)} expiration.`
+        : result.skippedTailDays > 0
         ? `No new option was sold in the final ${result.skippedTailDays} trading day(s) because there was not enough time left to reach another ${getPresetLabel(settings.expirationPreset)} expiration.${result.tailStockPL !== null ? ' The shares held over that stretch are marked to the final close in the ledger.' : ''}`
         : 'The selected range contained enough time to complete every displayed option cycle through the final date.';
 
@@ -1044,7 +1058,7 @@
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.entryDate)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.entryPrice)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.expirationDate)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.expirationDate)}${trade.endsAtRangeEnd ? '<div class="mt-1 font-mono text-xs font-normal text-slate-400">end date</div>' : ''}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.expirationClose)}</td>
             <td class="whitespace-nowrap px-4 py-3"><span class="status-pill ${statusClass}">${trade.status}</span></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${trade.premiumCollected === null ? 'Not modeled' : formatMoney(trade.premiumCollected)}</td>

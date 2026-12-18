@@ -247,6 +247,13 @@
                   <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">%</span>
                 </div>
               </label>
+              <label class="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:col-span-2">
+                <input id="callFloorInput" name="callFloor" type="checkbox" class="mt-1 h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500">
+                <span class="text-sm text-slate-700">
+                  <span class="block font-semibold">Never sell calls below the put assignment price</span>
+                  <span class="block text-slate-500">When checked, a call strike that would fall below the assigned put strike is raised to it. Unchecked, calls always use the OTM percentage above.</span>
+                </span>
+              </label>
             </div>
 
             <div class="flex flex-col gap-3 sm:flex-row">
@@ -335,6 +342,7 @@
       entryTiming: document.getElementById('entryTimingInput'),
       putOtm: document.getElementById('putOtmInput'),
       callOtm: document.getElementById('callOtmInput'),
+      callFloor: document.getElementById('callFloorInput'),
       iv: document.getElementById('ivInput'),
       rate: document.getElementById('rateInput'),
       runButton: document.getElementById('runButton'),
@@ -549,6 +557,11 @@
       const lookbackBar = prices[firstInRange - 1];
       prices.splice(0, firstInRange);
       prices[0].previousDate = lookbackBar ? lookbackBar.date : null;
+      // Drop anything after the end date, so a weekend or holiday end date exits on the last trading day before it.
+      const endLimit = addDays(endDate, 1).getTime();
+      while (prices.length && prices[prices.length - 1].date.getTime() >= endLimit) {
+        prices.pop();
+      }
       if (prices.length < 2) {
         throw new Error('Not enough daily data was returned for the selected range.');
       }
@@ -663,6 +676,7 @@
         entryTiming: els.entryTiming.value,
         putOtmPercent: Number.parseFloat(els.putOtm.value),
         callOtmPercent: Number.parseFloat(els.callOtm.value),
+        callFloorAtAssignment: els.callFloor.checked,
         iv: parseRequiredPercentInput(els.iv.value),
         riskFreeRate: Number.parseFloat(els.rate.value) / 100
       };
@@ -677,6 +691,7 @@
         entryTiming: settings.entryTiming,
         putOtmPercent: settings.putOtmPercent,
         callOtmPercent: settings.callOtmPercent,
+        callFloorAtAssignment: settings.callFloorAtAssignment,
         iv: settings.iv === null ? '' : roundTo(settings.iv * 100, 2),
         riskFreeRate: roundTo(settings.riskFreeRate * 100, 2)
       }));
@@ -711,6 +726,7 @@
         if (saved.callOtmPercent !== undefined) {
           els.callOtm.value = saved.callOtmPercent;
         }
+        els.callFloor.checked = saved.callFloorAtAssignment === true;
         if (saved.iv !== undefined && saved.iv !== '') {
           els.iv.value = saved.iv;
         }
@@ -824,10 +840,15 @@
         const entryIndex = findNextEntryIndex(prices, index, settings.entryTiming);
         if (entryIndex === -1) break;
         const entry = prices[entryIndex];
-        const expiryIndex = findExpirationIndex(prices, entryIndex, settings.expirationPreset, settings.entryTiming);
-        if (expiryIndex === -1) {
-          skippedTailDays = prices.length - entryIndex - 1;
-          break;
+        let expiryIndex = findExpirationIndex(prices, entryIndex, settings.expirationPreset, settings.entryTiming);
+        // Not enough time left for another full expiration: run the last cycle to the end date instead.
+        const endsAtRangeEnd = expiryIndex === -1;
+        if (endsAtRangeEnd) {
+          if (entryIndex >= prices.length - 1) {
+            skippedTailDays = prices.length - entryIndex - 1;
+            break;
+          }
+          expiryIndex = prices.length - 1;
         }
         const expiry = prices[expiryIndex];
         const entryPrice = entryPriceOf(entry, settings.entryTiming);
@@ -841,9 +862,9 @@
           // Cash-secured: hold the full strike value in cash, adding capital if needed.
           ensureCash(account, strike * CONTRACT_SIZE);
         } else {
-          // Never sell a call below the price the shares were assigned at.
+          // Optionally never sell a call below the price the shares were assigned at.
           const otmStrike = getOptionStrike(entryPrice * (1 + settings.callOtmPercent / 100), 'up');
-          strike = Math.max(otmStrike, assignmentStrike);
+          strike = settings.callFloorAtAssignment ? Math.max(otmStrike, assignmentStrike) : otmStrike;
           strikeRaisedToAssignment = strike > otmStrike;
           if (strikeRaisedToAssignment) raisedCallCount += 1;
         }
@@ -906,6 +927,7 @@
           strike,
           strikeRaisedToAssignment,
           calendarDaysToExpiry,
+          endsAtRangeEnd,
           premiumCollected,
           status: classifyLeg(isPut ? 'put' : 'call', assigned),
           stockValuePL,
@@ -1012,7 +1034,7 @@
 
       els.resultMeta.innerHTML = `
         <div class="font-semibold text-slate-700">${meta.longName || settings.ticker}</div>
-        <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}</div>
+        <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}${formatDate(result.finalDate) === formatDate(settings.endDate) ? '' : ` (last trading day ${formatDate(result.finalDate)})`}</div>
         <div>Entry uses ${settings.entryTiming === 'mondayOpen' ? 'Monday open' : 'Friday close'}; exit uses the selected Friday close.</div>
         <div>Benchmark ${formatMoney(result.startPrice)} to ${formatMoney(result.endPrice)}</div>
         <div>${result.trades.length} completed cycles</div>
@@ -1025,8 +1047,12 @@
           lines: [
             getPresetLabel(settings.expirationPreset),
             `${formatPercent(settings.putOtmPercent)} OTM cash-secured put`,
-            `${formatPercent(settings.callOtmPercent)} OTM covered call, never below the put assignment price`,
-            result.raisedCallCount > 0 ? `${result.raisedCallCount} call strike(s) raised to the assignment price` : 'No call strikes needed raising'
+            settings.callFloorAtAssignment
+              ? `${formatPercent(settings.callOtmPercent)} OTM covered call, never below the put assignment price`
+              : `${formatPercent(settings.callOtmPercent)} OTM covered call`,
+            settings.callFloorAtAssignment
+              ? (result.raisedCallCount > 0 ? `${result.raisedCallCount} call strike(s) raised to the assignment price` : 'No call strikes needed raising')
+              : 'Call strikes may fall below the assignment price'
           ]
         },
         {
@@ -1104,7 +1130,10 @@
         `;
       }).join('');
 
-      const completionNote = result.skippedTailDays > 0
+      const lastTrade = result.trades[result.trades.length - 1];
+      const completionNote = lastTrade && lastTrade.endsAtRangeEnd
+        ? `The last cycle exits at the end date (${formatDate(lastTrade.expirationDate)}) because there was not enough time left to reach another ${getPresetLabel(settings.expirationPreset)} expiration.`
+        : result.skippedTailDays > 0
         ? `No new option was sold in the final ${result.skippedTailDays} trading day(s) because there was not enough time left to reach another ${getPresetLabel(settings.expirationPreset)} expiration.${result.tailStockPL !== null ? ' The shares held over that stretch are marked to the final close in the ledger.' : ''}`
         : 'Every displayed wheel cycle had enough time to reach the selected expiration rule.';
 
@@ -1144,7 +1173,7 @@
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${trade.leg}</td>
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">
               ${formatDate(trade.entryDate)} → ${formatDate(trade.expirationDate)}
-              <div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days</div>
+              <div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days${trade.endsAtRangeEnd ? ' · exits at end date' : ''}</div>
             </td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">
               ${formatMoney(trade.entryPrice)} → ${formatMoney(trade.expirationClose)}
@@ -1221,6 +1250,7 @@
       lines.push(['Entry Timing', settings.entryTiming === 'mondayOpen' ? 'Monday Open' : 'Friday Close'].map(toCsvValue).join(','));
       lines.push(['Put OTM Percent', settings.putOtmPercent].map(toCsvValue).join(','));
       lines.push(['Call OTM Percent', settings.callOtmPercent].map(toCsvValue).join(','));
+      lines.push(['Calls Never Below Assignment Price', settings.callFloorAtAssignment ? 'Yes' : 'No'].map(toCsvValue).join(','));
       lines.push(['IV Percent', roundTo(settings.iv * 100, 2)].map(toCsvValue).join(','));
       lines.push(['Risk Free Rate Percent', roundTo(settings.riskFreeRate * 100, 2)].map(toCsvValue).join(','));
       lines.push(['Initial Capital', result.initialCapital].map(toCsvValue).join(','));

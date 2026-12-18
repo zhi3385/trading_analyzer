@@ -381,6 +381,11 @@
       const lookbackBar = prices[firstInRange - 1];
       prices.splice(0, firstInRange);
       prices[0].previousDate = lookbackBar ? lookbackBar.date : null;
+      // Drop anything after the end date, so a weekend or holiday end date exits on the last trading day before it.
+      const endLimit = addDays(endDate, 1).getTime();
+      while (prices.length && prices[prices.length - 1].date.getTime() >= endLimit) {
+        prices.pop();
+      }
       if (prices.length < 2) {
         throw new Error('Not enough daily data returned for the selected range.');
       }
