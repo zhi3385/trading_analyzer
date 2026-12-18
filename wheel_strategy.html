@@ -293,11 +293,10 @@
             <thead class="bg-slate-50/85 text-left text-xs font-bold uppercase tracking-[0.18em] text-slate-500">
               <tr>
                 <th class="px-4 py-3">Leg</th>
-                <th class="px-4 py-3">Entry</th>
+                <th class="px-4 py-3">Period</th>
                 <th class="px-4 py-3">Entry Price</th>
                 <th class="px-4 py-3">Strike</th>
                 <th class="px-4 py-3">Premium</th>
-                <th class="px-4 py-3">Expiry</th>
                 <th class="px-4 py-3">Exit Close</th>
                 <th class="px-4 py-3">Status</th>
                 <th class="px-4 py-3">Stock Value P/L</th>
@@ -1026,7 +1025,7 @@
       if (!result.trades.length) {
         els.tradeTableBody.innerHTML = `
           <tr>
-            <td colspan="10" class="px-4 py-10 text-center text-sm text-slate-500">No full wheel cycles fit inside the selected date range. Increase the range or choose a shorter expiration cadence.</td>
+            <td colspan="9" class="px-4 py-10 text-center text-sm text-slate-500">No full wheel cycles fit inside the selected date range. Increase the range or choose a shorter expiration cadence.</td>
           </tr>
         `;
         return;
@@ -1051,11 +1050,13 @@
         return `
           <tr class="hover:bg-teal-50/40">
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${trade.leg}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.entryDate)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">
+              ${formatDate(trade.entryDate)} → ${formatDate(trade.expirationDate)}
+              <div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days</div>
+            </td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.entryPrice)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.premiumCollected)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.expirationDate)}<div class="mt-1 font-mono text-xs text-slate-400">${trade.calendarDaysToExpiry} cal days</div></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.expirationClose)}</td>
             <td class="whitespace-nowrap px-4 py-3"><span class="status-pill ${statusClass}">${trade.status}</span></td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${stockValueClass}">
@@ -1110,11 +1111,10 @@
       lines.push([]);
       lines.push([
         'Leg',
-        'Entry Date',
+        'Period',
         'Entry Price',
         'Strike',
         'Premium Collected',
-        'Expiration Date',
         'Exit Close',
         'Status',
         'Stock Value P/L',
@@ -1127,11 +1127,10 @@
       result.trades.forEach((trade) => {
         lines.push([
           trade.leg,
-          formatDate(trade.entryDate),
+          `${formatDate(trade.entryDate)} to ${formatDate(trade.expirationDate)}`,
           trade.entryPrice,
           trade.strike,
           trade.premiumCollected,
-          formatDate(trade.expirationDate),
           trade.expirationClose,
           trade.status,
           trade.stockValuePL,
