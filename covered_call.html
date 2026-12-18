@@ -289,7 +289,7 @@
             <p class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Trade Ledger</p>
             <h2 class="mt-2 font-display text-2xl font-bold text-ink">Historical call outcomes</h2>
           </div>
-          <p class="max-w-2xl text-sm text-slate-600">Each row represents one complete covered-call cycle. Cycle and running P/L are measured at each expiration; the summary cards show results through the final date. Premium-based P/L uses the constant IV input.</p>
+          <p class="max-w-2xl text-sm text-slate-600">Each row shows premium, stock value P/L, and total P/L for one covered-call cycle. If assigned, stock P/L uses the strike as the sale price; otherwise it uses the expiration close. Summary values include stock movement through the final date, which can extend beyond the last completed expiration.</p>
         </div>
 
         <div class="table-wrap mt-6 rounded-2xl border border-slate-200 bg-white/70">
@@ -299,13 +299,12 @@
                 <th class="px-4 py-3">Entry</th>
                 <th class="px-4 py-3">Entry Price</th>
                 <th class="px-4 py-3">Strike</th>
-                <th class="px-4 py-3">Premium</th>
                 <th class="px-4 py-3">Expiry</th>
                 <th class="px-4 py-3">Exit Close</th>
                 <th class="px-4 py-3">Status</th>
-                <th class="px-4 py-3">Cycle P/L</th>
-                <th class="px-4 py-3">Cumulative Strategy P/L</th>
-                <th class="px-4 py-3">Buy &amp; Hold P/L at Expiry</th>
+                <th class="px-4 py-3">Premium</th>
+                <th class="px-4 py-3">Stock Value P/L</th>
+                <th class="px-4 py-3">Total P/L</th>
               </tr>
             </thead>
             <tbody id="tradeTableBody" class="divide-y divide-slate-100 bg-white/80"></tbody>
@@ -704,7 +703,10 @@
 
     function runBacktest(prices, settings) {
       const trades = [];
-      const firstPrice = prices[0].close;
+      const firstEntryIndex = findNextEntryIndex(prices, 0, settings.entryTiming);
+      const benchmarkStartPrice = firstEntryIndex === -1
+        ? prices[0].close
+        : settings.entryTiming === 'fridayClose' ? prices[firstEntryIndex].close : prices[firstEntryIndex].open;
       const finalPrice = prices[prices.length - 1].close;
       const premiumEnabled = settings.iv !== null;
       let index = 0;
@@ -715,7 +717,6 @@
       let otmCount = 0;
       let cappedUpsideAtExpiration = 0;
       let skippedTailDays = 0;
-      let portfolioValue = 0;
 
       while (index < prices.length - 1) {
         const entryIndex = findNextEntryIndex(prices, index, settings.entryTiming);
@@ -735,7 +736,6 @@
           shares = CONTRACT_SIZE;
         }
 
-        const startValue = cash + shares * entryPrice;
         const expiry = prices[expiryIndex];
         const calendarDaysToExpiry = Math.max(1, Math.round((startOfUtcDay(targetExpirationDate).getTime() - startOfUtcDay(entry.date).getTime()) / (24 * 60 * 60 * 1000)));
         const rawStrikeTarget = entryPrice * (1 + settings.otmPercent / 100);
@@ -760,9 +760,9 @@
           otmCount += 1;
         }
 
-        portfolioValue = cash + shares * expiry.close;
-        const tradeProfit = premiumEnabled ? roundTo(portfolioValue - startValue, 2) : null;
-        const holdValueAtExpiry = roundTo((expiry.close - firstPrice) * CONTRACT_SIZE, 2);
+        const stockExitPrice = assigned ? strike : expiry.close;
+        const stockValuePL = roundTo((stockExitPrice - entryPrice) * CONTRACT_SIZE, 2);
+        const tradeProfit = premiumEnabled ? roundTo(stockValuePL + premiumCollected, 2) : null;
 
         trades.push({
           entryDate: entry.date,
@@ -776,16 +776,17 @@
           iv: settings.iv,
           premiumCollected,
           status: assigned ? 'Assigned' : 'Expired OTM',
-          tradeProfit,
-          cumulativeStrategyPL: premiumEnabled ? roundTo(portfolioValue, 2) : null,
-          cumulativeHoldPL: holdValueAtExpiry
+          stockValuePL,
+          tradeProfit
         });
 
         index = settings.entryTiming === 'fridayClose' ? expiryIndex : expiryIndex + 1;
       }
 
-      const finalPortfolioValue = premiumEnabled ? roundTo(cash + shares * finalPrice, 2) : null;
-      const holdFinalPL = roundTo((finalPrice - firstPrice) * CONTRACT_SIZE, 2);
+      const endingPortfolioValue = roundTo(cash + shares * finalPrice, 2);
+      const totalStockValuePL = roundTo(endingPortfolioValue - totalPremium, 2);
+      const finalPortfolioValue = premiumEnabled ? endingPortfolioValue : null;
+      const holdFinalPL = roundTo((finalPrice - benchmarkStartPrice) * CONTRACT_SIZE, 2);
       const strategyVsHold = premiumEnabled ? roundTo(finalPortfolioValue - holdFinalPL, 2) : null;
       const missedUpside = premiumEnabled ? roundTo(Math.max(holdFinalPL - finalPortfolioValue, 0), 2) : null;
 
@@ -793,6 +794,7 @@
         trades,
         premiumEnabled,
         totalPremium: premiumEnabled ? roundTo(totalPremium, 2) : null,
+        totalStockValuePL,
         totalCoveredCallPL: finalPortfolioValue,
         totalHoldPL: holdFinalPL,
         differenceVsHold: strategyVsHold,
@@ -801,7 +803,7 @@
         assignmentCount,
         otmCount,
         skippedTailDays,
-        startPrice: firstPrice,
+        startPrice: benchmarkStartPrice,
         endPrice: finalPrice,
         totalTradingDays: prices.length,
         finalDate: prices[prices.length - 1].date
@@ -809,32 +811,31 @@
     }
 
     function renderSummary(result, settings, meta) {
-      const premiumValue = result.premiumEnabled ? formatMoney(result.totalPremium) : 'Not modeled';
       const cards = [
         {
-          label: 'Covered Call P/L',
+          label: 'Total P/L',
           value: result.premiumEnabled ? formatSignedMoney(result.totalCoveredCallPL) : 'Not modeled',
-          note: 'Net strategy P/L through the final date'
+          note: 'Premium plus stock value P/L through the final date'
+        },
+        {
+          label: 'Premium Collected',
+          value: result.premiumEnabled ? formatMoney(result.totalPremium) : 'Not modeled',
+          note: 'Estimated option premium across cycles'
+        },
+        {
+          label: 'Stock Value P/L',
+          value: formatSignedMoney(result.totalStockValuePL),
+          note: 'Underlying stock result, excluding option premium'
         },
         {
           label: 'Buy & Hold P/L',
           value: formatSignedMoney(result.totalHoldPL),
-          note: '100 shares held over the same date range'
+          note: '100 shares from the first selected entry to the final close'
         },
         {
           label: 'Difference vs Hold',
           value: result.premiumEnabled ? formatSignedMoney(result.differenceVsHold) : 'Not modeled',
-          note: 'Covered call P/L minus buy-and-hold P/L'
-        },
-        {
-          label: 'Premium Collected',
-          value: premiumValue,
-          note: 'Estimated option premium across cycles'
-        },
-        {
-          label: 'Completed Cycles',
-          value: String(result.trades.length),
-          note: `${result.assignmentCount} assigned · ${result.otmCount} expired OTM`
+          note: 'Total covered-call P/L minus buy-and-hold P/L'
         }
       ];
 
@@ -850,7 +851,8 @@
         <div class="font-semibold text-slate-700">${meta.longName || settings.ticker}</div>
         <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}</div>
         <div>Entry uses ${settings.entryTiming === 'mondayOpen' ? 'Monday open' : 'Friday close'}; exit uses the selected Friday close.</div>
-        <div>Start ${formatMoney(result.startPrice)} | End ${formatMoney(result.endPrice)}</div>
+        <div>Benchmark ${formatMoney(result.startPrice)} to ${formatMoney(result.endPrice)}</div>
+        <div>${result.trades.length} completed cycles</div>
       `;
 
       const detailCards = [
@@ -932,7 +934,7 @@
       if (!result.trades.length) {
         els.tradeTableBody.innerHTML = `
           <tr>
-            <td colspan="10" class="px-4 py-10 text-center text-sm text-slate-500">No full option cycles fit inside the selected date range. Increase the range or choose a shorter expiration cadence.</td>
+            <td colspan="9" class="px-4 py-10 text-center text-sm text-slate-500">No full option cycles fit inside the selected date range. Increase the range or choose a shorter expiration cadence.</td>
           </tr>
         `;
         return;
@@ -941,20 +943,19 @@
       els.tradeTableBody.innerHTML = result.trades.map((trade) => {
         const statusClass = trade.status === 'Assigned' ? 'status-assigned' : 'status-otm';
         const tradeProfitClass = trade.tradeProfit === null ? 'text-slate-400' : trade.tradeProfit >= 0 ? 'text-green-700' : 'text-red-700';
-        const cumulativeClass = trade.cumulativeStrategyPL === null ? 'text-slate-400' : trade.cumulativeStrategyPL >= trade.cumulativeHoldPL ? 'text-green-700' : 'text-red-700';
+        const stockValueClass = trade.stockValuePL >= 0 ? 'text-green-700' : 'text-red-700';
 
         return `
           <tr class="hover:bg-amber-50/40">
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.entryDate)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.entryPrice)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.strike)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${trade.premiumCollected === null ? 'Not modeled' : formatMoney(trade.premiumCollected)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-semibold text-slate-800">${formatDate(trade.expirationDate)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatMoney(trade.expirationClose)}</td>
             <td class="whitespace-nowrap px-4 py-3"><span class="status-pill ${statusClass}">${trade.status}</span></td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${trade.premiumCollected === null ? 'Not modeled' : formatMoney(trade.premiumCollected)}</td>
+            <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${stockValueClass}">${formatSignedMoney(trade.stockValuePL)}</td>
             <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${tradeProfitClass}">${trade.tradeProfit === null ? 'Not modeled' : formatSignedMoney(trade.tradeProfit)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono font-semibold ${cumulativeClass}">${trade.cumulativeStrategyPL === null ? 'Not modeled' : formatSignedMoney(trade.cumulativeStrategyPL)}</td>
-            <td class="whitespace-nowrap px-4 py-3 font-mono text-slate-700">${formatSignedMoney(trade.cumulativeHoldPL)}</td>
           </tr>
         `;
       }).join('');
@@ -993,8 +994,9 @@
       lines.push(['OTM Percent', settings.otmPercent].map(toCsvValue).join(','));
       lines.push(['IV Percent', settings.iv === null ? '' : roundTo(settings.iv * 100, 2)].map(toCsvValue).join(','));
       lines.push(['Risk Free Rate Percent', roundTo(settings.riskFreeRate * 100, 2)].map(toCsvValue).join(','));
-      lines.push(['Total Premium', result.totalPremium].map(toCsvValue).join(','));
-      lines.push(['Covered Call P/L', result.totalCoveredCallPL].map(toCsvValue).join(','));
+      lines.push(['Total P/L', result.totalCoveredCallPL].map(toCsvValue).join(','));
+      lines.push(['Premium Collected', result.totalPremium].map(toCsvValue).join(','));
+      lines.push(['Stock Value P/L', result.totalStockValuePL].map(toCsvValue).join(','));
       lines.push(['Buy & Hold P/L', result.totalHoldPL].map(toCsvValue).join(','));
       lines.push(['Difference vs Hold', result.differenceVsHold].map(toCsvValue).join(','));
       lines.push([]);
@@ -1002,13 +1004,12 @@
         'Entry Date',
         'Entry Price',
         'Strike',
-        'Premium Collected',
         'Expiration Date',
         'Exit Close',
         'Status',
-        'Cycle P/L',
-        'Cumulative Strategy P/L',
-        'Buy & Hold P/L at Expiry'
+        'Premium Collected',
+        'Stock Value P/L',
+        'Total P/L'
       ].map(toCsvValue).join(','));
 
       result.trades.forEach((trade) => {
@@ -1016,13 +1017,12 @@
           formatDate(trade.entryDate),
           trade.entryPrice,
           trade.strike,
-          trade.premiumCollected,
           formatDate(trade.expirationDate),
           trade.expirationClose,
           trade.status,
-          trade.tradeProfit,
-          trade.cumulativeStrategyPL,
-          trade.cumulativeHoldPL
+          trade.premiumCollected,
+          trade.stockValuePL,
+          trade.tradeProfit
         ].map(toCsvValue).join(','));
       });
 

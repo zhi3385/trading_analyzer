@@ -286,7 +286,7 @@
             <p class="font-mono text-xs uppercase tracking-[0.24em] text-slate-500">Wheel Ledger</p>
             <h2 class="mt-2 font-display text-2xl font-bold text-ink">Historical wheel outcomes</h2>
           </div>
-          <p class="max-w-2xl text-sm text-slate-600">Each row represents one full option cycle from entry to the selected Friday close. Cycle and running P/L are measured at each expiration; the summary cards show results through the final date. The buy-and-hold benchmark owns 100 shares from the first available close.</p>
+          <p class="max-w-2xl text-sm text-slate-600">Each row represents one full option cycle from entry to the selected Friday close. Cycle and running P/L are measured at each expiration; the summary cards show results through the final date. Buy-and-hold uses the first selected entry price and timing.</p>
         </div>
 
         <div class="table-wrap mt-6 rounded-2xl border border-slate-200 bg-white/70">
@@ -730,11 +730,11 @@
 
     function runWheelBacktest(prices, settings) {
       const trades = [];
-      const firstPrice = prices[0].close;
+      const firstClose = prices[0].close;
       const finalPrice = prices[prices.length - 1].close;
       const firstEntryIndex = findNextEntryIndex(prices, 0, settings.entryTiming);
       const firstEntryPrice = firstEntryIndex === -1
-        ? firstPrice
+        ? firstClose
         : settings.entryTiming === 'fridayClose' ? prices[firstEntryIndex].close : prices[firstEntryIndex].open;
       const firstPutStrike = getOptionStrike(firstEntryPrice * (1 + settings.putItmPercent / 100), 'up');
       const initialCapital = roundTo(firstPutStrike * CONTRACT_SIZE, 2);
@@ -803,7 +803,7 @@
         const portfolioValue = cash + shares * expiry.close;
         const tradeProfit = roundTo(portfolioValue - startValue, 2);
         const cumulativeStrategyPL = roundTo(portfolioValue - initialCapital, 2);
-        const cumulativeHoldPL = roundTo((expiry.close - firstPrice) * CONTRACT_SIZE, 2);
+        const cumulativeHoldPL = roundTo((expiry.close - firstEntryPrice) * CONTRACT_SIZE, 2);
         const status = classifyLeg(isPut ? 'put' : 'call', assigned);
 
         trades.push({
@@ -829,7 +829,7 @@
       }
 
       const finalPortfolioValue = roundTo(cash + shares * finalPrice, 2);
-      const holdFinalPL = roundTo((finalPrice - firstPrice) * CONTRACT_SIZE, 2);
+      const holdFinalPL = roundTo((finalPrice - firstEntryPrice) * CONTRACT_SIZE, 2);
       const totalWheelPL = roundTo(finalPortfolioValue - initialCapital, 2);
 
       return {
@@ -843,7 +843,7 @@
         callAssignedCount,
         callExpiredCount,
         skippedTailDays,
-        startPrice: firstPrice,
+        startPrice: firstEntryPrice,
         endPrice: finalPrice,
         totalTradingDays: prices.length,
         finalDate: prices[prices.length - 1].date,
@@ -864,7 +864,7 @@
         {
           label: 'Buy & Hold P/L',
           value: formatSignedMoney(result.totalHoldPL),
-          note: '100 shares held over the same date range'
+          note: '100 shares from the first selected entry to the final close'
         },
         {
           label: 'Difference vs Hold',
@@ -895,7 +895,7 @@
         <div class="font-semibold text-slate-700">${meta.longName || settings.ticker}</div>
         <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}</div>
         <div>Entry uses ${settings.entryTiming === 'mondayOpen' ? 'Monday open' : 'Friday close'}; exit uses the selected Friday close.</div>
-        <div>Start ${formatMoney(result.startPrice)} | End ${formatMoney(result.endPrice)}</div>
+        <div>Benchmark ${formatMoney(result.startPrice)} to ${formatMoney(result.endPrice)}</div>
         <div>${result.trades.length} completed cycles</div>
       `;
 
@@ -920,7 +920,7 @@
           title: 'Benchmark',
           lines: [
             `First modeled put strike: ${formatMoney(result.firstPutStrike)}`,
-            'Hold benchmark: 100 shares from first available close'
+            'Hold benchmark: 100 shares from the first selected entry price'
           ]
         },
         {

@@ -463,7 +463,10 @@
       const halfWidth = settings.spreadWidth / 2;
       const debitPerShare = halfWidth;
       const debit = roundTo(debitPerShare * CONTRACT_SIZE, 2);
-      const firstPrice = prices[0].close;
+      const firstEntryIndex = findNextEntryIndex(prices, 0, settings.entryTiming);
+      const benchmarkStartPrice = firstEntryIndex === -1
+        ? prices[0].close
+        : settings.entryTiming === 'fridayClose' ? prices[firstEntryIndex].close : prices[firstEntryIndex].open;
       const finalPrice = prices[prices.length - 1].close;
       let index = 0;
       let totalPL = 0;
@@ -518,12 +521,13 @@
         index = settings.entryTiming === 'fridayClose' ? expiryIndex : expiryIndex + 1;
       }
 
+      const holdFinalPL = roundTo((finalPrice - benchmarkStartPrice) * CONTRACT_SIZE, 2);
       return {
         trades,
         totalPL: roundTo(totalPL, 2),
         averagePL: trades.length ? roundTo(totalPL / trades.length, 2) : 0,
-        holdPL: roundTo((finalPrice - firstPrice) * CONTRACT_SIZE, 2),
-        differenceVsHold: roundTo(totalPL - ((finalPrice - firstPrice) * CONTRACT_SIZE), 2),
+        holdPL: holdFinalPL,
+        differenceVsHold: roundTo(totalPL - holdFinalPL, 2),
         winCount,
         maxProfitCount,
         maxLossCount,
@@ -532,7 +536,7 @@
         maxValue: roundTo(settings.spreadWidth * CONTRACT_SIZE, 2),
         maxProfit: roundTo((settings.spreadWidth - debitPerShare) * CONTRACT_SIZE, 2),
         maxLoss: roundTo(-debit, 2),
-        startPrice: firstPrice,
+        startPrice: benchmarkStartPrice,
         endPrice: finalPrice
       };
     }
@@ -564,7 +568,7 @@
         <div class="font-semibold text-slate-700">${meta.longName || settings.ticker}</div>
         <div>${formatDate(settings.startDate)} to ${formatDate(settings.endDate)}</div>
         <div>Cadence: ${EXPIRATION_PRESETS[settings.expirationPreset].label}; entry uses ${settings.entryTiming === 'mondayOpen' ? 'Monday open' : 'Friday close'}, exit uses Friday close.</div>
-        <div>Hold benchmark: buy 100 shares on the first available date and hold through the final date.</div>
+        <div>Hold benchmark: buy 100 shares at the first selected entry price and hold through the final date.</div>
         <div>Flat-stock approximation: near the rounded strike center, the modeled spread settles near breakeven.</div>
         <div>${tailText}</div>
       `;
