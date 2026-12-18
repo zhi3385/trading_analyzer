@@ -57,18 +57,18 @@
           <p class="font-mono text-xs uppercase tracking-[0.28em] text-slate-500">Bull Call Spread Backtest</p>
           <h1 class="mt-4 font-['Space_Grotesk'] text-4xl font-bold tracking-tight text-slate-900 sm:text-5xl">Test a symmetric ITM/OTM call spread across selectable expiration cycles.</h1>
           <p class="mt-4 max-w-3xl text-base leading-7 text-slate-600 sm:text-lg">
-            This page uses a stock-only approximation for a one-lot bull call spread. Choose Monday open or Friday close for entry; each cycle exits on the selected Friday close. For an entry stock price of $400 and a spread width of $40, the modeled position buys the $380 call and sells the $420 call, pays a $20 debit, and can settle at up to $40 if the stock finishes at or above $420. Net max profit is therefore $20 per share, or $2,000 per one-contract spread.
+            A bull call debit spread buys an in-the-money call and sells a higher-strike, out-of-the-money call with the same expiration. The short call offsets part of the long call's cost, reducing the upfront debit compared with buying a call alone, in exchange for capped gains above the short strike. Maximum loss is the debit paid; maximum profit is the spread width minus the debit. Choose Monday open or Friday close for entry; each cycle exits on the selected Friday close.
           </p>
           <div class="mt-8 rounded-[1.5rem] border border-amber-300 bg-amber-50 p-5 text-sm text-amber-950">
-            <p class="font-bold">Important modeling caveat</p>
-            <p class="mt-1">The assumption that the long ITM and short OTM calls have roughly offsetting extrinsic value is only reasonable when implied volatility is high. At lower IV, their extrinsic values may differ, making the half-width debit estimate inaccurate. Payoff at expiration is based on intrinsic value only, so a flat stock near the entry price is modeled as roughly breakeven.</p>
+            <p class="font-bold">Pricing approximation</p>
+            <p class="mt-1">With high IV and relatively flat skew, the calls' extrinsic values may be similar, so this model approximates the debit as half the spread width. Actual debit can differ with IV skew, rates, dividends, and time to expiration. This backtest uses historical stock prices, not historical option quotes, and models expiration payoff using intrinsic value only; treat results as illustrative.</p>
           </div>
         </div>
 
         <aside class="border-t border-slate-200/70 bg-white/40 px-6 py-8 sm:px-8 lg:border-l lg:border-t-0 lg:px-8">
           <form id="spreadForm" class="space-y-5">
             <div class="grid gap-5 sm:grid-cols-2">
-              <label class="block">
+              <label class="block sm:col-span-2">
                 <span class="mb-2 block text-sm font-semibold text-slate-700">Ticker</span>
                 <input id="tickerInput" type="text" value="SPY" autocomplete="off" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-semibold uppercase tracking-[0.08em] shadow-sm outline-none transition focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100">
               </label>

@@ -195,7 +195,7 @@
         <aside class="border-t border-slate-200/70 bg-white/40 px-6 py-8 sm:px-8 lg:border-l lg:border-t-0 lg:px-8">
           <form id="analyzerForm" class="space-y-5">
             <div class="grid gap-5 sm:grid-cols-2">
-              <label class="block">
+              <label class="block sm:col-span-2">
                 <span class="mb-2 block text-sm font-semibold text-slate-700">Ticker</span>
                 <input id="tickerInput" name="ticker" type="text" value="SPY" autocomplete="off" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-semibold uppercase tracking-[0.08em] shadow-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100">
               </label>
@@ -224,7 +224,7 @@
                 <span class="mb-2 block text-sm font-semibold text-slate-700">End Date</span>
                 <input id="endDateInput" name="endDate" type="date" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base font-medium shadow-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100">
               </label>
-              <label class="block">
+              <label class="block sm:col-span-2">
                 <span class="mb-2 block text-sm font-semibold text-slate-700">OTM Percentage</span>
                 <div class="relative">
                   <input id="otmInput" name="otm" type="number" min="0" step="0.1" value="5" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 pr-10 text-base font-semibold shadow-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100">
@@ -238,15 +238,14 @@
                   <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">%</span>
                 </div>
               </label>
+              <label class="block">
+                <span class="mb-2 block text-sm font-semibold text-slate-700">Risk-Free Rate</span>
+                <div class="relative">
+                  <input id="rateInput" name="rate" type="number" min="0" step="0.01" value="4.25" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 pr-10 text-base font-semibold shadow-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100">
+                  <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">%</span>
+                </div>
+              </label>
             </div>
-
-            <label class="block">
-              <span class="mb-2 block text-sm font-semibold text-slate-700">Risk-Free Rate</span>
-              <div class="relative">
-                <input id="rateInput" name="rate" type="number" min="0" step="0.01" value="4.25" class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 pr-10 text-base font-semibold shadow-sm outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-100">
-                <span class="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 font-mono text-sm text-slate-400">%</span>
-              </div>
-            </label>
 
             <div class="flex flex-col gap-3 sm:flex-row">
               <button type="submit" id="runButton" class="inline-flex items-center justify-center rounded-2xl bg-ink px-5 py-3 text-sm font-bold text-white transition hover:bg-slate-800 focus:outline-none focus:ring-4 focus:ring-slate-300">Run Analysis</button>
